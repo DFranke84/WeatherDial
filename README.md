@@ -294,6 +294,10 @@ Underground. Weather Display can do that upload for you.
   predicts.
 - **Compare colours:** each cell is high/low. A **red** number is 4° or more **warmer** than
   that day's average; a **blue** one is 4° or more **colder**. White is within 4°.
+- **Purple source name** (Compare): the source whose forecast for yesterday, made the day
+  before, came closest to the high and low your station measured (ties share it). Hover any
+  source's name to see what it said and how far off it was. This is one day only; the
+  accuracy badge covers the whole period you chose.
 - **Spread (highs):** the warmest minus the coldest high for that day.
 - **Hourly line:** for each hour, the average of the best-rated sources' forecasts, picked
   and weighted like the 16-Day highs and lows (plain average when the Compare switch is off). Near now the

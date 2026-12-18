@@ -16,7 +16,7 @@
     --cband: #7cc4ff22; --cfeels: #9aa0aa; --ctemp: #ffb347; --crainbar: #4d9fffaa; --csnowbar: #dfe7f5aa;
     --cwind: #8a9; --ccur: #fff6;
     --cl1: #c9d0da; --cl2: #8d96a3; --cl3: #9aa4b2; --cl4: #7d8695; --csnow: #fff; --cmoon: #d7dce6; --cfog: #aab;
-    --alert: #5a1a17; --alertedge: #8c2b25; --alerttxt: #ffd2cc; --alertmore: #f0d6d2;
+    --best: #c99bff; --alert: #5a1a17; --alertedge: #8c2b25; --alerttxt: #ffd2cc; --alertmore: #f0d6d2;
     --warnbg: #5a4410; --warnedge: #8c6a1a;
   }
   body.light {
@@ -30,7 +30,7 @@
     --cband: #2a74c926; --cfeels: #7a818c; --ctemp: #e07b12; --crainbar: #2a74c9aa; --csnowbar: #98a6baaa;
     --cwind: #3d7d5c; --ccur: #0006;
     --cl1: #a3acb9; --cl2: #6f7987; --cl3: #7f8996; --cl4: #5f6875; --csnow: #5f6875; --cmoon: #8f97a6; --cfog: #7f8996;
-    --alert: #fde3df; --alertedge: #e9a59c; --alerttxt: #8c1d12; --alertmore: #5a2a24;
+    --best: #7a35c9; --alert: #fde3df; --alertedge: #e9a59c; --alerttxt: #8c1d12; --alertmore: #5a2a24;
     --warnbg: #fff1cc; --warnedge: #e6c66a;
   }
   body.light.preview { background: #c9d6e3 linear-gradient(160deg, #e3ecf5, #b8c6d6); }
@@ -165,6 +165,7 @@
   table.cmp th { color: var(--dim); font-weight: 400; text-align: center; padding: 2px; }
   table.cmp th:first-child, table.cmp td:first-child { text-align: left; white-space: nowrap; }
   table.cmp td { text-align: center; padding: 3px 2px; border-top: 1px solid var(--hair); }
+  #t-compare .best { color: var(--best); font-weight: 600; }
   table.cmp tr.cons td { border-top: 1px solid var(--edge); font-weight: 600; }
   .dev-hi { color: var(--devhi); } .dev-lo { color: var(--devlo); }
   h4 { margin: 10px 0 4px; font-size: 12px; color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -317,6 +318,10 @@ const f0 = v => v == null ? "–" : Math.round(v);
 const dayName = (s, long) => { const d = new Date(s + "T12:00"); return d.toLocaleDateString("en-US", { weekday: long ? "long" : "short" }); };
 const hourLabel = t => { let h = +t.slice(11, 13); return h === 0 ? "12a" : h < 12 ? h + "a" : h === 12 ? "12p" : (h - 12) + "p"; };
 const clock = s => s ? new Date(s).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "–";
+// "5:00 AM" today, "Mon 5:00 AM" on another day, "Mon, Dec 28, 5:00 AM" a week or more away
+const dayClock = s => { if (!s) return "–"; const d = new Date(s), n = new Date();
+  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(n).setHours(0, 0, 0, 0)) / 86400000);
+  return (days === 0 ? "" : d.toLocaleDateString("en-US", Math.abs(days) < 7 ? { weekday: "short" } : { weekday: "short", month: "short", day: "numeric" }) + (Math.abs(days) < 7 ? " " : ", ")) + clock(s); };
 const hm = s => s ? clock(s).replace(" AM", "a").replace(" PM", "p") : "–";
 const tempColor = t => t == null ? "#888" : t < 10 ? "#a78bff" : t < 32 ? "#6cb6ff" : t < 50 ? "#7fd6c2" : t < 70 ? "#c6e06a" : t < 85 ? "#ffb347" : "#ff6a4f";
 const aqiInfo = a => a == null ? ["–", "#888"] : a <= 50 ? ["Good", "#5fd068"] : a <= 100 ? ["Moderate", "#ffc933"] : a <= 150 ? ["Unhealthy (sensitive)", "#ff8c3a"] : a <= 200 ? ["Unhealthy", "#ff4f4f"] : ["Very unhealthy", "#b04fff"];
@@ -362,15 +367,27 @@ function rainTip(n) {
 }
 
 // ---------------------------------------------------------------- render
+// Which weather alerts are open. The panel redraws every 15 s, so this is remembered here: an alert
+// stays open until you click it again. Known by name (+ a count if two share one), because the NWS
+// gives an alert a new id each time it updates it.
+const alertsOpen = new Set();
+function renderAlerts() {
+  const seen = {}, keys = D.alerts.map(a => a.event + "#" + (seen[a.event] = (seen[a.event] || 0) + 1));
+  for (const k of alertsOpen) if (!keys.includes(k)) alertsOpen.delete(k);    // ended: a later one starts closed
+  const html = D.alerts.map((a, i) => `<div class="alert ${/minor|moderate/i.test(a.severity) ? "moderate" : ""}" data-k="${esc(keys[i])}">
+    ⚠ <b>${esc(a.event)}</b> <span style="color:var(--alertmore)">until ${dayClock(a.ends)}</span>
+    <div class="more">${esc(a.description)}${a.instruction ? "\n\n" + esc(a.instruction) : ""}</div></div>`).join("");
+  if (html !== renderAlerts.last) { $("alerts").innerHTML = html; renderAlerts.last = html; }
+  document.querySelectorAll(".alert").forEach(el => el.classList.toggle("open", alertsOpen.has(el.dataset.k)));
+}
+
 function render() {
   const L = D.location, n = D.now || {}, today = D.days[0] || {}, sky = D.sky.today || {};
   $("place").textContent = L.name;
   $("near").textContent = L.near ? `· near ${L.near} · ${L.elevation_ft.toLocaleString()} ft` : "";
   $("upd").textContent = "updated " + clock(D.updated);
 
-  $("alerts").innerHTML = D.alerts.map((a, i) => `<div class="alert ${/minor|moderate/i.test(a.severity) ? "moderate" : ""}" data-i="${i}">
-    ⚠ <b>${esc(a.event)}</b> <span style="color:var(--alertmore)">until ${clock(a.ends)}</span>
-    <div class="more">${esc(a.description)}${a.instruction ? "\n\n" + esc(a.instruction) : ""}</div></div>`).join("");
+  renderAlerts();
 
   const G = D.gauges || {}, act = G.t_today, tr = G.t_rate_1h;
   const rateTxt = (v, unit, dec) => v == null ? "" : `${v > 0 ? "▲ +" : v < 0 ? "▼ −" : "● "}${Math.abs(v).toFixed(dec)}${unit}`;
@@ -870,9 +887,28 @@ document.addEventListener("change", e => {
   applyWeights(); render();
 });
 
+// How far each source's forecast for yesterday (made the day before) was from what your station
+// measured: the average of its high and low misses. The closest is marked; exact ties share it.
+// Needs both a high and a low, so half a forecast can't win.
+function yesterdayMiss() {
+  const y = new Date(D.days[0].date + "T12:00"); y.setDate(y.getDate() - 1);
+  const r = (D.verify || []).find(v => v.date === ymd(y));
+  if (!r || r.actual?.hi == null || r.actual?.lo == null) return null;
+  const by = {};
+  for (const [s, f] of Object.entries(r.fc || {}))
+    if (f.hi != null && f.lo != null) by[s] = { ...f, miss: (Math.abs(f.hi - r.actual.hi) + Math.abs(f.lo - r.actual.lo)) / 2 };
+  const min = Math.min(...Object.values(by).map(v => v.miss));
+  return { actual: r.actual, by, best: Object.keys(by).filter(s => by[s].miss - min < 0.001) };
+}
+
 function renderCompare() {
   const days = D.days.slice(0, 8), srcs = [...new Set(days.flatMap(d => Object.keys(d.by)))];
-  const A = accuracy();
+  const A = accuracy(), Y = yesterdayMiss();
+  const nameCell = s => { const f = Y?.by[s], win = Y?.best.includes(s);
+    const tip = !Y ? "" : !f ? `${s}: no saved forecast of both high and low for yesterday.`
+      : `${win ? "Closest forecast for yesterday" + (Y.best.length > 1 ? " (tied)" : "") + "\n" : ""}${s} said ${f0(f.hi)}° / ${f0(f.lo)}° the day before.\n` +
+        `Your station measured ${Y.actual.hi.toFixed(1)}° / ${Y.actual.lo.toFixed(1)}°.\nOff by ${f.miss.toFixed(1)}° on average.`;
+    return `<td${tip ? ` title="${esc(tip)}"` : ""}${win ? ' class="best"' : ""}>${s}</td>`; };
   const dev = (v, avg) => v == null || avg == null ? "" : v - avg >= 4 ? "dev-hi" : v - avg <= -4 ? "dev-lo" : "";
   const vs = (v, avg) => { if (v == null) return "no forecast"; const d = Math.round(v - avg);
     return `${f0(v)}° (${d === 0 ? "same as" : Math.abs(d) + "° " + (d > 0 ? "warmer than" : "colder than")} the ${f0(avg)}° average)`; };
@@ -880,13 +916,13 @@ function renderCompare() {
     const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nHigh ${vs(v.hi, d.hi)}\nLow ${vs(v.lo, d.lo)}${v.pop != null ? "\nChance of rain/snow " + v.pop + "%" : ""}${v.text ? "\n" + v.text : ""}` + (out ? "\nNot among the best-rated sources for this day, so not in its average (dimmed)." : "");
     return `<td title="${esc(tip)}"${out ? ' style="opacity:.4"' : ""}><span class="${dev(v.hi, d.hi)}">${f0(v.hi)}</span><span style="color:var(--faint)">/</span><span class="${dev(v.lo, d.lo)}">${f0(v.lo)}</span></td>`; };
   let h = `<h4>Highs / lows by source</h4>${accSelector(A)}<table class="cmp"><tr><th></th><th title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
-  h += srcs.map(s => `<tr><td>${s}</td><td>${accBadge(s, A)}</td>${days.map((d, i) => cell(d, s, i)).join("")}</tr>`).join("");
+  h += srcs.map(s => `<tr>${nameCell(s)}<td>${accBadge(s, A)}</td>${days.map((d, i) => cell(d, s, i)).join("")}</tr>`).join("");
   const avgTip = d => W
     ? `Average of ${usedTxt(d.used.hi, d.avail.hi)}, the more accurate ones counting more: high ${f0(d.hi)}°, low ${f0(d.lo)}°.\nPlain average of every source would be ${f0(d.hi_simple)}° / ${f0(d.lo_simple)}°.`
     : `Average of ${d.hi_n} sources, all counting the same: high ${f0(d.hi)}°, low ${f0(d.lo)}°`;
   h += `<tr class="cons"><td title="${esc(W ? WEIGHT_EXPLAIN : "Every source counts the same.")}">${W ? "Best-rated avg ⓘ" : "Average"}</td><td></td>${days.map(d => `<td title="${esc(avgTip(d))}">${f0(d.hi)}/${f0(d.lo)}</td>`).join("")}</tr>`;
   h += `<tr><td style="color:var(--dim)">Spread (highs)</td><td></td>${days.map(d => `<td style="color:var(--dim)" title="Warmest high ${d.hi_max}° minus coldest high ${d.hi_min}°. Bigger = the sources disagree more.">${d.hi_max - d.hi_min}°</td>`).join("")}</tr></table>`;
-  h += `<p style="color:var(--dim);font-size:11px;margin-top:6px">Each cell is <b>high/low</b>. <span class="dev-hi">Red</span> = 4° or more <b>warmer</b> than the average of all sources that day; <span class="dev-lo">blue</span> = 4° or more <b>colder</b>. White = within 4°. Hover over a cell for details.</p>`;
+  h += `<p style="color:var(--dim);font-size:11px;margin-top:6px">Each cell is <b>high/low</b>. <span class="dev-hi">Red</span> = 4° or more <b>warmer</b> than the average of all sources that day; <span class="dev-lo">blue</span> = 4° or more <b>colder</b>. White = within 4°. Hover over a cell for details.${Y?.best.length ? ` <span class="best">Purple name</span> = closest forecast for yesterday.` : ""}</p>`;
   h += `<h4>Right now</h4><table class="cmp"><tr><th>Reading</th><th>Temp</th><th>Wind</th><th>Humidity</th><th>Pressure</th></tr>` +
     D.readings.map(r => `<tr><td>${esc(r.station)}</td><td>${f0(r.temp)}°</td><td>${f0(r.wind)} ${compass(r.dir)}</td><td>${f0(r.rh)}%</td><td>${r.pressure ? (+r.pressure).toFixed(2) : "–"}</td></tr>`).join("") + `</table>`;
   $("t-compare").innerHTML = h;
@@ -1344,7 +1380,7 @@ $("nav").onclick = e => { const t = e.target.dataset.t; if (!t) return; showTab(
 document.body.addEventListener("click", e => {
   const link = e.target.closest("a[href]");
   if (link && app()) { e.preventDefault(); app().open_url(link.href); return; }
-  const a = e.target.closest(".alert"); if (a) a.classList.toggle("open");
+  const a = e.target.closest(".alert"); if (a) { const k = a.dataset.k; alertsOpen.has(k) ? alertsOpen.delete(k) : alertsOpen.add(k); a.classList.toggle("open", alertsOpen.has(k)); }
   const d = e.target.closest(".day"); if (d) $("dd" + d.dataset.i).classList.toggle("open"); });
 function setCompact(on) { document.body.classList.toggle("compact", on); $("mCompact").textContent = on ? "Full size" : "Compact"; }
 $("bCompact").onclick = () => { const on = !document.body.classList.contains("compact"); setCompact(on); app()?.remember("compact", on); };
@@ -1425,7 +1461,7 @@ document.addEventListener("mouseleave", hideTip);
 document.addEventListener("mousedown", hideTip);
 document.addEventListener("wheel", hideTip, { passive: true });
 // Called by the app when you click a weather-alert notification: open the alert text.
-function openAlerts() { document.querySelectorAll(".alert").forEach(a => a.classList.add("open")); }
+function openAlerts() { document.querySelectorAll(".alert").forEach(a => { alertsOpen.add(a.dataset.k); a.classList.add("open"); }); }
 
 // Theme: "dark", "light" or "auto" (follows Windows' light/dark app setting).
 let theme = "dark";
