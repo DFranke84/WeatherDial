@@ -100,7 +100,7 @@ forecasters' discussion). Elsewhere everything else still works.
   is poor or risky.
 - **Forecaster:** the written forecast discussion from your NWS office.
 - **Sources:** which sources are working, with sign-up links for the optional keys and an
-  on/off switch for each key source.
+  on/off switch for each source.
 - **Compact mode:** just current conditions plus 4 days.
 
 | 16-Day | Compare sources | Radar |
@@ -202,7 +202,7 @@ Run `Install.bat` again any time to change your answers (press Enter to keep eac
 | `weather_display_dir` | Optional. The Weather Display folder, only if Weather Display runs your station (see below). |
 | `tempest_udp_port` | Optional, default 50222: the port the Tempest hub broadcasts on. |
 | `index_groups` | Optional. Which AccuWeather indices the Health tab shows, and in which groups, e.g. `{"Health": [21, 30, -14], "Outdoors": [3, 20, 13]}`. Run `python weather.py --indices` to list every index with its number. |
-| `sources_off` | Optional. Key sources that are switched off, e.g. `["AccuWeather MinuteCast"]`. Easiest to change with the switches on the Sources tab. |
+| `sources_off` | Optional. Sources that are switched off, e.g. `["AccuWeather MinuteCast"]`. Easiest to change with the switches on the Sources tab. |
 | `accuracy_backfill_days` | Optional, default 30. How many past days to fill in for the accuracy scores when you first start (the global models' past forecasts from Open-Meteo, and your Tempest's actual highs and lows). |
 | `alert_notify` | Which weather alerts pop up a Windows notification: `"severe"` (only Severe and Extreme, e.g. most warnings), `"moderate"` (default; also most watches and advisories), `"all"` (also minor statements) or `"off"`. Every alert still shows on the panel and the tray icon. |
 | `lightning_notify_miles` | Notify when your Tempest detects lightning within this many miles (default 10). `0` = off. |
@@ -250,6 +250,7 @@ forecast in the average.
 |---|---|---|---|
 | National Weather Service (api.weather.gov) | none | Official 7-day and hourly forecast, alerts, nearest station's readings, forecast discussion | `refresh_minutes` |
 | Open-Meteo | none | NOAA GFS, ECMWF, DWD ICON, Canada GEM and UK Met Office models (up to 16 days), air quality, UV, sun times; normals for each date (1991–2020) and the seasonal outlook for the Month calendar | `refresh_minutes`; models hourly, air quality every 30 min, seasonal outlook every 6 h, normals once |
+| Open-Meteo's archives | none | **Accuracy history** (past forecasts of the five models, for the accuracy scores) and **Past forecasts** (the dotted "forecast a day ahead" line on the Gauges graphs, until WeatherDial has saved its own) | every 6 h and every hour |
 | RainViewer + Esri map | none | Radar | when you open the Radar tab |
 | Your Tempest hub (home network) | none | Your station live: temperature, humidity, wind, pressure, rain, UV, lightning | every 15 s (the hub sends every 3 s to 1 min) |
 | Weather Display (instead of the hub) | none | The same, read from Weather Display's `sentwurapiddata.txt` | every 15 s |
@@ -266,11 +267,19 @@ forecast in the average.
 **Adding a key:** right-click the panel → **Edit API keys…**, paste the key between the
 quotes, and save. It's used from the next refresh.
 
-**Switching a source off:** use its switch on the **Sources** tab. WeatherDial then never
-contacts it and doesn't use its data, but keeps its key, so you can switch it back on any
-time. Handy for parts of a plan you don't have, e.g. AccuWeather MinuteCast and indices after
-the trial. The free sources have no switch (the panel needs them), nor does your Tempest
-(forecasts are scored against it).
+**Switching a source off:** use its switch on the **Sources** tab. WeatherDial then stops
+contacting it and using its data, but keeps its key and past accuracy scores, so you can
+switch it back on any time. Handy for parts of a plan you don't have, e.g. AccuWeather
+MinuteCast and indices after the trial. Hover a source's name to see where it
+comes from, what it's used for and what happens when it's off.
+
+- **NWS (official)** also supplies the weather alerts and their notifications, and **Your
+  Tempest** the highs and lows that forecasts are scored against, so those two ask for a
+  second click.
+- The **five global models** arrive in one free download: switching one off leaves it out of
+  the averages, and switching all five off stops the download.
+- **Open-Meteo** is always on, because the panel is built on it (local time, the list of
+  hours, sunrise and sunset). Its own forecast only counts if every other forecast is off.
 
 `config.json` and `keys.json` stay on your PC and are never uploaded (they're git-ignored).
 

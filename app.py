@@ -441,7 +441,8 @@ def recent_strikes(latest):
     """[(epoch, miles)] of known lightning strikes: every strike the hub broadcast (last 3 h),
     plus the last strike from Weather Display / the Tempest cloud."""
     out = []
-    udp = weather.load_json(weather.UDP_FILE, {}) or {}
+    live_off = ((latest or {}).get("sources") or {}).get("Tempest (live, local)", {}).get("state") == "off"
+    udp = {} if live_off else weather.load_json(weather.UDP_FILE, {}) or {}
     for e, km, *_ in udp.get("strikes") or []:
         out.append((e, km * 0.621371))
     n = (latest or {}).get("now") or {}

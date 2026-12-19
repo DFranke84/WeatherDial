@@ -222,6 +222,7 @@
   .accsel { background: var(--cell); color: var(--text); border: 1px solid var(--edge); border-radius: 4px; font: inherit; }
   .sw { width: 26px; height: 14px; border-radius: 7px; background: var(--faint); position: relative; cursor: pointer; padding: 0; border: 0; opacity: .7; }
   .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .sw:disabled { cursor: help; filter: grayscale(1); opacity: .45 !important; }
   .sw.on { background: var(--good); opacity: 1; } .sw.on::after { left: 14px; }
   .sw:focus-visible { outline: 2px solid var(--best); outline-offset: 2px; }
   .src.off > div { opacity: .55; }
@@ -936,20 +937,70 @@ function renderCompare() {
 function renderAfd() {
   const a = D.discussion;
   $("t-afd").innerHTML = a ? `<div style="color:var(--dim);margin-bottom:6px">Written by the forecasters at the National Weather Service in ${esc((a.text.match(/National Weather Service ([^\n]+)/) || [])[1]?.trim() || a.office)}, issued ${new Date(a.issued).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" })}</div>
-    <pre class="afd">${esc(a.text.replace(/^[\s\S]*?(\.(DISCUSSION|SYNOPSIS|KEY MESSAGES))/m, "$1").replace(/&&\s*$/m, ""))}</pre>` : "Not available.";
+    <pre class="afd">${esc(a.text.replace(/^[\s\S]*?(\.(DISCUSSION|SYNOPSIS|KEY MESSAGES))/m, "$1").replace(/&&\s*$/m, ""))}</pre>` : D.sources["NWS (official)"]?.state === "off" ? "The National Weather Service is switched off on the Sources tab." : "Not available.";
 }
 
-// On/off switches for the optional (key) sources. Until the app has saved and re-read the sources,
-// the switch shows what you picked.
+// On/off switches. Until the app has saved and re-read the sources, the switch shows what you picked.
+// Some take more than a forecast with them (srcWarn): those ask for a second click to switch off.
 const srcPicked = {};
+let srcAsk = null, srcAskTimer = null;
+const SRC_WARN = { "NWS (official)": "Also stops weather alerts and warnings. Click again to switch off.",
+  "Your Tempest": "Also stops scoring forecasts against your station. Click again to switch off." };
 document.addEventListener("click", async e => {
-  const b = e.target.closest(".sw"); if (!b || !app()) return;
+  const b = e.target.closest(".sw"); if (!b || !app() || b.disabled) return;
   const name = b.dataset.src, on = !b.classList.contains("on");
-  srcPicked[name] = on; renderSources();
+  clearTimeout(srcAskTimer);
+  if (!on && SRC_WARN[name] && srcAsk !== name) {
+    srcAsk = name; srcAskTimer = setTimeout(() => { srcAsk = null; renderSources(); }, 10000);
+    renderSources(); return; }
+  srcAsk = null; srcPicked[name] = on; renderSources();
   if (!await app().set_source(name, on)) { delete srcPicked[name]; renderSources(); }
 });
-const SRC_WHAT = { "AccuWeather MinuteCast": "Rain or snow minute by minute for the next 2 hours (the bar under the current conditions). Without it, Tomorrow.io's next hour is used if you have that key.",
-  "AccuWeather indices": "The Health tab: ratings for arthritis, sinus, flu, outdoor activities and so on. Without it, the Health tab is hidden." };
+// Every source's tooltip on the Sources tab: where it comes from, what it's used for, what happens when it's off.
+const srcTip = (from, used, off) => `From: ${from}\nUsed for: ${used}\nIf off: ${off}`;
+const fcTip = (from, extra = "", off = "") => srcTip(from, "the daily highs and lows and the hourly line (counted when it's among the best-rated sources), and its row on Compare." + extra,
+  "it's left out of the forecast, Compare and the accuracy scores." + off);
+const modelTip = who => fcTip(`${who}, downloaded through Open-Meteo. Free, no key.`, "", " The five global models arrive in one download, which stops only when all five are off.");
+const SRC_WHAT = {
+  "Open-Meteo": srcTip("Open-Meteo (open-meteo.com), a free service that combines the national weather services' models. No key.",
+    "what the panel is built on: local time, the list of hours, feels-like, UV, sunrise and sunset, rain and snow amounts. Its own forecast only counts if every other forecast is off or down.",
+    "can't be switched off."),
+  "NWS (official)": srcTip("the US National Weather Service (weather.gov). Free, no key.",
+    "weather alerts and their notifications, the official forecast and its wording, sky and rain chances on the hourly chart, the Forecaster tab and the nearest airport's readings.",
+    "none of these, including no weather alerts."),
+  "Air quality": srcTip("Open-Meteo's air quality service, which uses the European Copernicus (CAMS) model. It's a model's estimate for your area, not a sensor near you. Free, no key.",
+    "the Air Quality box under the current conditions and the AQI when you hover the hourly chart.", "both are blank. The forecast isn't affected."),
+  "Accuracy history": srcTip("Open-Meteo's archive of past forecasts, plus your Tempest's measured highs and lows from the Tempest cloud. Free.",
+    "filling in past days for the accuracy scores (the ± badges), which decide which sources are best-rated and how much each one counts.",
+    "scores grow only from what WeatherDial saves each day from now on. Nothing already saved is lost."),
+  "Past forecasts": srcTip("Open-Meteo's archive of past forecasts. Free, no key.",
+    "the dotted 'forecast a day ahead' line on the Gauges temperature graph, for hours when WeatherDial wasn't running to save its own.",
+    "the dotted line has gaps for those hours. The forecast isn't affected."),
+  "Normals": srcTip("Open-Meteo's historical weather archive (ERA5), averaged over 1991-2020 for your area. Free, downloaded once.",
+    "the Month calendar: the grey normal high and low on days past the 16-day forecast, and 'normal for this date' when you hover a day. The warmer/colder arrows compare against it.",
+    "days past the 16-day forecast are empty and the arrows are gone. The forecast isn't affected."),
+  "Seasonal outlook": srcTip("the European Centre's (ECMWF) long-range forecast, 51 runs over 45 days, through Open-Meteo. Free, no key.",
+    "only the warmer/colder arrows on the Month calendar, past the 16-day forecast.", "the arrows are gone; the normals stay. The forecast isn't affected."),
+  "Tempest (live, local)": srcTip("your own station over your home network, either from the Tempest hub or through Weather Display. No internet needed.",
+    "the current conditions and gauges, updated every few seconds, and the start of the hourly line.", "readings come from the Tempest cloud instead, else the nearest airport."),
+  "Your Tempest": srcTip("the Tempest cloud (tempestwx.com), with your token.",
+    "Tempest's own forecast, yesterday's, this month's and this year's rain, lightning, the 72-hour graphs, and the measured highs and lows that every forecast is scored against.",
+    "all of that stops updating."),
+  "Weather.com": fcTip("The Weather Company, with the free key for Weather Underground station owners. 5 days, no hourly."),
+  "AccuWeather": fcTip("AccuWeather, with your key. How many days and hours depends on your plan."),
+  "AccuWeather MinuteCast": srcTip("AccuWeather, with the same key, if your plan includes it.",
+    "rain or snow minute by minute for the next 2 hours, in the bar under the current conditions.", "Tomorrow.io's next hour is shown instead if you have that key, else the bar is hidden."),
+  "AccuWeather indices": srcTip("AccuWeather, with the same key, if your plan includes it.",
+    "the Health tab: ratings for arthritis, sinus, flu, outdoor activities and so on.", "the Health tab is hidden."),
+  "Pirate Weather": fcTip("Pirate Weather (pirateweather.net), with your free key. 8 days."),
+  "Visual Crossing": fcTip("Visual Crossing, with your free key. 15 days.",
+    " Also the wording for days 8-15, the ICE and severe-storm tags, and snow amounts and depth.", " Those tags and wording go too."),
+  "WeatherAPI": fcTip("WeatherAPI.com, with your free key. How many days depends on your plan."),
+  "Tomorrow.io": fcTip("Tomorrow.io, with your free key. About 5 days.",
+    " Also rain or snow minute by minute for the next hour (when MinuteCast isn't available) and ice amounts.", " The next-hour bar is hidden unless MinuteCast is on."),
+  "NOAA GFS": modelTip("the US weather agency's (NOAA) global model"), "ECMWF (Europe)": modelTip("the European Centre's global model"),
+  "DWD ICON (Germany)": modelTip("the German weather service's global model"), "GEM (Canada)": modelTip("the Canadian weather service's global model"),
+  "UK Met Office": modelTip("the UK Met Office's global model") };
 function renderSources() {
   const S = D.sources, A = accuracy();
   const forecasts = new Set(D.days.flatMap(d => Object.keys(d.by)));   // sources that make forecasts
@@ -957,13 +1008,13 @@ function renderSources() {
     const col = s.state === "ok" ? "var(--good)" : ["no key", "off"].includes(s.state) ? "var(--faint)" : s.state === "stale" ? "var(--fair)" : "var(--bad)";
     const isOn = srcPicked[k] ?? s.state !== "off";
     if (srcPicked[k] === (s.state !== "off")) delete srcPicked[k];
-    const note = !isOn ? "off · not checked" : s.state === "off" ? "turning on…" : s.state === "ok" ? [s.via ? "via " + s.via : "", s.fetched ? ago(new Date(s.fetched * 1000).toISOString()) : ""].filter(Boolean).join(" · ")
+    const note = srcAsk === k ? `<span style="color:var(--fair)">${SRC_WARN[k]}</span>` : !isOn ? "off · not checked" : s.state === "off" ? "turning on…" : s.state === "ok" ? [s.via ? "via " + s.via : "", s.fetched ? ago(new Date(s.fetched * 1000).toISOString()) : ""].filter(Boolean).join(" · ")
       : s.state === "no key" ? `${/accuweather/i.test(k) ? "key needed" : "free key needed"} · <a href="${s.signup}" target="_blank">sign up</a>`
       : esc(s.error || s.state) + (s.retry ? ` · tries again ${hm(new Date(s.retry * 1000).toISOString())}` : "");
-    const sw = s.switch && s.state !== "no key" ? `<button class="sw ${isOn ? "on" : ""}" data-src="${esc(k)}" role="switch" aria-checked="${isOn}" aria-label="${esc(k)}" title="${esc(isOn
+    const sw = k === "Open-Meteo" ? `<button class="sw on" disabled aria-label="Open-Meteo" title="${esc(SRC_WHAT[k])}"></button>` : s.switch && s.state !== "no key" ? `<button class="sw ${isOn ? "on" : ""}" data-src="${esc(k)}" role="switch" aria-checked="${isOn}" aria-label="${esc(k)}" title="${esc(isOn
       ? `On. Click to switch ${k} off: WeatherDial stops contacting it and stops using its data.` : `Off: WeatherDial doesn't contact ${k}. Click to switch it on again.`)}"></button>` : "";
-    return `<div class="src ${isOn ? "" : "off"}"><div class="dot" style="background:${isOn ? col : "var(--faint)"}"></div><div${SRC_WHAT[k] ? ` title="${esc(SRC_WHAT[k])}"` : ""}>${k}${s.keyed ? ' <small style="color:var(--faint)">(key)</small>' : ""}</div><div class="note">${note}</div><div>${forecasts.has(k) && isOn ? accBadge(k, A) : ""}</div>${sw || "<div></div>"}</div>`;
-  }).join("") + `<p style="color:var(--faint);font-size:11px">The switches turn a key source off or on. Off = never contacted and not used; its key is kept. To add or change a key: right-click the panel → <b>Edit API keys…</b>, paste it, save. It's used from the next refresh. Radar: RainViewer. Map: Esri.</p>` +
+    return `<div class="src ${isOn ? "" : "off"}"><div class="dot" style="background:${isOn ? col : "var(--faint)"}"></div><div${SRC_WHAT[k] ? ` title="${esc(SRC_WHAT[k])}"` : ""}>${k}${s.keyed ? ' <small style="color:var(--faint)">(key)</small>' : ""}${SRC_WHAT[k] ? ' <small style="color:var(--faint)">ⓘ</small>' : ""}</div><div class="note">${note}</div><div>${forecasts.has(k) && isOn ? accBadge(k, A) : ""}</div>${sw || "<div></div>"}</div>`;
+  }).join("") + `<p style="color:var(--faint);font-size:11px">The switches turn a source off or on. Off = not contacted and not used; its key and past scores are kept. Hover a name to see where it comes from and what it's used for. To add or change a key: right-click the panel → <b>Edit API keys…</b>, paste it, save. It's used from the next refresh. Radar: RainViewer. Map: Esri.</p>` +
     [S["Visual Crossing"]?.state && !["no key", "off"].includes(S["Visual Crossing"].state) ? `Weather Data Provided by <a href="https://www.visualcrossing.com/" target="_blank">Visual Crossing</a>` : "",
      S["Tomorrow.io"]?.state && !["no key", "off"].includes(S["Tomorrow.io"].state) ? `Powered by <a href="https://www.tomorrow.io/" target="_blank">Tomorrow.io</a>` : ""]
       .filter(Boolean).map(c => `<p class="credit">${c}</p>`).join("");

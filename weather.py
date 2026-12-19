@@ -679,7 +679,7 @@ def src_backfill(cfg, keys, clock):
     save_if_changed(path, arc)
 
     tok = keys.get("tempest_token")
-    if tok:
+    if tok and "Your Tempest" not in switched_off(cfg):
         have = load_json(VDIR / "actuals.json", {})
         missing = [d for d in dates if (have.get(d) or {}).get("how") != "Tempest cloud"][:31]
         if missing:
@@ -700,15 +700,16 @@ def src_backfill(cfg, keys, clock):
     return {"daily": [], "hourly": [], "backfill": done}
 
 
-def verify_table(today, keep=365):
-    """Day-by-day list for the panel: actual high/low + each source's next-day forecast."""
+def verify_table(today, keep=365, off=()):
+    """Day-by-day list for the panel: actual high/low + each source's next-day forecast. Sources
+    switched off are left out (their saved history is kept for when they come back)."""
     arc = load_json(VDIR / "forecasts.json", {})
     act = load_json(VDIR / "actuals.json", {})
     rows = []
     for date in sorted(act, reverse=True)[:keep]:
         if date >= today:
             continue
-        fc = {src: v["1"] for src, v in (arc.get(date) or {}).items() if "1" in v}
+        fc = {src: v["1"] for src, v in (arc.get(date) or {}).items() if "1" in v and src not in off}
         rows.append({"date": date, "actual": act[date], "fc": fc})
     return rows
 
@@ -1219,9 +1220,14 @@ SOURCES = [
 
 
 def can_switch(name):
-    """Only the optional sources that need a key have an on/off switch. The free ones run the panel
-    itself, and the Tempest is what the forecasts are scored against."""
-    return any(n == name and key and fn is not src_tempest for n, fn, key, _, _ in SOURCES)
+    """Every source has an on/off switch except Open-Meteo's main feed, which the panel is built on
+    (local time, the list of hours, sun times)."""
+    return name in OM_MODELS.values() or any(n == name for n, *_ in SOURCES if n not in ("Open-Meteo", "models"))
+
+
+def switched_off(cfg):
+    """Names of the sources the user has switched off."""
+    return {n for n in cfg.get("sources_off") or [] if can_switch(n)}
 
 
 def set_source(name, on):
@@ -1236,7 +1242,8 @@ def set_source(name, on):
     tmp.write_text(config_text(cfg), encoding="utf-8")
     tmp.replace(path)
     if on:      # forget the last failure, so it's tried right away
-        fn = next(f for n, f, *_ in SOURCES if n == name)
+        entry = "models" if name in OM_MODELS.values() else name      # the five models are one download
+        fn = next(f for n, f, *_ in SOURCES if n == entry)
         (CACHE / (fn.__name__ + ".error.json")).unlink(missing_ok=True)
     return True
 
@@ -1423,7 +1430,7 @@ def track_wind(now, today, now_local, history=None):
             # A whole day watched with no gap over an hour also counts as an "actual"
             # for the accuracy scores (used when there's no Tempest cloud history).
             if (day.get("t_hi") is not None and day.get("since", "99") <= "00:30"
-                    and day.get("last", "") >= "23:30" and day.get("gap", 999) <= 60):
+                    and day.get("last", "") >= "23:30" and day.get("gap", 999) <= 60 and not day.get("model")):
                 record_actuals({day["date"]: {"hi": day["t_hi"], "lo": day["t_lo"], "how": "WeatherDial log"}})
         day = {"date": today, "since": now_local.strftime("%H:%M"), "wind": None, "gust": None}
     hhmm = now_local.strftime("%H:%M")
@@ -1431,6 +1438,8 @@ def track_wind(now, today, now_local, history=None):
         v = now.get(k)
         if v is not None and (day.get(k) is None or v > day[k]):
             day[k], day[k + "_at"] = v, hhmm
+    if now.get("station") == "Open-Meteo model":   # no station at all: a model isn't a measurement
+        day["model"] = True
     temp = now.get("temp")
     if temp is not None:
         mins = now_local.hour * 60 + now_local.minute
@@ -1468,6 +1477,7 @@ def fetch(force=False):
         sys.exit("config.json is missing")
     status = {}
     results = {}
+    off = switched_off(cfg)
 
     def run(entry, clock):
         name, fn, keyname, every, signup = entry
@@ -1480,7 +1490,7 @@ def fetch(force=False):
         old = load_json(cfile)
         if keyname and not keys.get(keyname):
             return name, None, {"state": "no key", "signup": signup, "keyed": True}
-        if can_switch(name) and name in (cfg.get("sources_off") or []):   # switched off: never contacted
+        if name in off or (name == "models" and off.issuperset(OM_MODELS.values())):   # never contacted
             return name, None, {"state": "off", "keyed": True}
         # "Refresh now" still waits 2 minutes between downloads, to protect free-key limits
         wait = min(every * 60, 120) if force else every * 60
@@ -1530,22 +1540,29 @@ def fetch(force=False):
     # Flatten: every forecast source by display name (models become 5 sources).
     fc_daily, fc_hourly = {}, {}
     for name, data in results.items():
-        if not data or name == "Air quality":
-            continue
         if name == "models":
-            for mname, md in data.items():
-                fc_daily[mname], fc_hourly[mname] = md["daily"], md["hourly"]
+            for mname in OM_MODELS.values():
+                if mname in off:
+                    status[mname] = {"state": "off", "keyed": False}
+                    continue
                 status[mname] = {**status["models"], "via": "Open-Meteo"}
+                if data and mname in data:
+                    fc_daily[mname], fc_hourly[mname] = data[mname]["daily"], data[mname]["hourly"]
+            continue
+        if not data or name == "Air quality":
             continue
         if name == "Open-Meteo" or not data.get("daily"):   # blend / live-only / extras: not a forecast
             continue
         fc_daily[name] = data["daily"]
         if data["hourly"]:
             fc_hourly[name] = data["hourly"]
-    if "models" in status and results.get("models"):
-        status.pop("models")
+    status.pop("models", None)
+    if not fc_daily and (om or {}).get("daily"):   # nothing else (all off or down): Open-Meteo's own forecast
+        fc_daily["Open-Meteo"], fc_hourly["Open-Meteo"] = om["daily"], om["hourly"]
     local = results.get("Tempest (live, local)") or {}
-    if local.get("now"):
+    if "Tempest (live, local)" in off:
+        pass
+    elif local.get("now"):
         status["Tempest (live, local)"]["via"] = local["now"]["via"]
     elif local.get("note"):   # set up but nothing heard: say why in the Sources tab
         status["Tempest (live, local)"] = {"state": "error", "keyed": False, "error": local["note"] + (
@@ -1650,7 +1667,7 @@ def fetch(force=False):
         "sky": {"today": sun.get(today), "moon": moon(dt.datetime.now(UTC))},
         "minutecast": minutecast,
         "indices": indices,
-        "verify": verify_table(today),
+        "verify": verify_table(today, off=off),
         "gauges": gauges,
         "sources": {n: dict(s, switch=can_switch(n)) for n, s in status.items()},
     }
