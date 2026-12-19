@@ -988,6 +988,8 @@ CONFIG_SETTINGS = [
     ("source_minutes", {}, "Refresh a particular source more or less often, in minutes, e.g. "
                            "{\"AccuWeather\": 10}. Use the names from the Sources tab; at least 2. "
                            "Check that source's daily limit first."),
+    ("sources_off", [], "Sources that are switched off (never contacted), e.g. [\"AccuWeather MinuteCast\"]. "
+                        "Easiest to change with the switches on the Sources tab."),
     ("accuracy_backfill_days", 30, "How many past days to fill in for the accuracy scores (global models' "
                                    "past forecasts and your Tempest's actual highs and lows)."),
     ("alert_notify", "moderate", "Which National Weather Service alerts pop up a Windows notification: "
@@ -1214,6 +1216,29 @@ SOURCES = [
     # every 15 min (about 96 of the free plan's ~500 calls a day) so its next-hour rain/snow stays current
     ("Tomorrow.io", src_tomorrow, "tomorrowio", 15, "https://app.tomorrow.io/signup"),
 ]
+
+
+def can_switch(name):
+    """Only the optional sources that need a key have an on/off switch. The free ones run the panel
+    itself, and the Tempest is what the forecasts are scored against."""
+    return any(n == name and key and fn is not src_tempest for n, fn, key, _, _ in SOURCES)
+
+
+def set_source(name, on):
+    """Switch a source on or off in config.json. Returns True if it was saved."""
+    path = HERE / "config.json"
+    cfg = load_json(path)
+    if not isinstance(cfg, dict) or not cfg or not can_switch(name):
+        return False
+    off = [n for n in cfg.get("sources_off") or [] if n != name]
+    cfg["sources_off"] = off if on else off + [name]
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(config_text(cfg), encoding="utf-8")
+    tmp.replace(path)
+    if on:      # forget the last failure, so it's tried right away
+        fn = next(f for n, f, *_ in SOURCES if n == name)
+        (CACHE / (fn.__name__ + ".error.json")).unlink(missing_ok=True)
+    return True
 
 
 # ---------------------------------------------------------------- combine
@@ -1455,6 +1480,8 @@ def fetch(force=False):
         old = load_json(cfile)
         if keyname and not keys.get(keyname):
             return name, None, {"state": "no key", "signup": signup, "keyed": True}
+        if can_switch(name) and name in (cfg.get("sources_off") or []):   # switched off: never contacted
+            return name, None, {"state": "off", "keyed": True}
         # "Refresh now" still waits 2 minutes between downloads, to protect free-key limits
         wait = min(every * 60, 120) if force else every * 60
         if old and time.time() - old["fetched"] < wait:
@@ -1466,6 +1493,8 @@ def fetch(force=False):
         if err and err.get("key") == (keys.get(keyname) or "")[-6:]:
             pause = 6 * 3600 if err.get("refused") else max(every * 60, 300)
             if time.time() - err["time"] < pause:
+                if err.get("refused"):   # no longer allowed: don't go on showing its old data
+                    old = None
                 st = {"state": "stale" if old else "error", "error": err["error"], "keyed": bool(keyname),
                       "retry": err["time"] + pause}
                 if old:
@@ -1595,6 +1624,9 @@ def fetch(force=False):
         indices = [{"group": g, "items": [idx[str(i)] if str(i) in idx else idx[i]
                                            for i in ids if str(i) in idx or i in idx]}
                    for g, ids in groups.items()]
+        for g in indices:       # the first day shown is called "Today", so drop days that have passed
+            g["items"] = [dict(x, days=[d for d in x["days"] if d["date"] >= today]) for x in g["items"]]
+            g["items"] = [x for x in g["items"] if x["days"]]
         indices = [g for g in indices if g["items"]] or None
 
     day_rows = consensus(fc_daily, days)
@@ -1620,7 +1652,7 @@ def fetch(force=False):
         "indices": indices,
         "verify": verify_table(today),
         "gauges": gauges,
-        "sources": status,
+        "sources": {n: dict(s, switch=can_switch(n)) for n, s in status.items()},
     }
     save_json(DATA / "latest.json", out)
     return out

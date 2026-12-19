@@ -220,7 +220,12 @@
   .wtog { display: block; margin-top: 3px; cursor: help; }
   .wtog input { vertical-align: -2px; margin: 0 4px 0 0; cursor: pointer; }
   .accsel { background: var(--cell); color: var(--text); border: 1px solid var(--edge); border-radius: 4px; font: inherit; }
-  .src { display: grid; grid-template-columns: 12px 1fr auto 52px; gap: 8px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--hair); }
+  .sw { width: 26px; height: 14px; border-radius: 7px; background: var(--faint); position: relative; cursor: pointer; padding: 0; border: 0; opacity: .7; }
+  .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .sw.on { background: var(--good); opacity: 1; } .sw.on::after { left: 14px; }
+  .sw:focus-visible { outline: 2px solid var(--best); outline-offset: 2px; }
+  .src.off > div { opacity: .55; }
+  .src { display: grid; grid-template-columns: 12px 1fr auto 52px 26px; gap: 8px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--hair); }
   .src .note { color: var(--faint); font-size: 12px; }
   a { color: var(--accent); }
   body.compact nav, body.compact .tab, body.compact .stats .extra { display: none !important; }
@@ -934,18 +939,33 @@ function renderAfd() {
     <pre class="afd">${esc(a.text.replace(/^[\s\S]*?(\.(DISCUSSION|SYNOPSIS|KEY MESSAGES))/m, "$1").replace(/&&\s*$/m, ""))}</pre>` : "Not available.";
 }
 
+// On/off switches for the optional (key) sources. Until the app has saved and re-read the sources,
+// the switch shows what you picked.
+const srcPicked = {};
+document.addEventListener("click", async e => {
+  const b = e.target.closest(".sw"); if (!b || !app()) return;
+  const name = b.dataset.src, on = !b.classList.contains("on");
+  srcPicked[name] = on; renderSources();
+  if (!await app().set_source(name, on)) { delete srcPicked[name]; renderSources(); }
+});
+const SRC_WHAT = { "AccuWeather MinuteCast": "Rain or snow minute by minute for the next 2 hours (the bar under the current conditions). Without it, Tomorrow.io's next hour is used if you have that key.",
+  "AccuWeather indices": "The Health tab: ratings for arthritis, sinus, flu, outdoor activities and so on. Without it, the Health tab is hidden." };
 function renderSources() {
   const S = D.sources, A = accuracy();
   const forecasts = new Set(D.days.flatMap(d => Object.keys(d.by)));   // sources that make forecasts
   $("t-sources").innerHTML = accSelector(A) + Object.entries(S).map(([k, s]) => {
-    const col = s.state === "ok" ? "var(--good)" : s.state === "no key" ? "var(--faint)" : s.state === "stale" ? "var(--fair)" : "var(--bad)";
-    const note = s.state === "ok" ? [s.via ? "via " + s.via : "", s.fetched ? ago(new Date(s.fetched * 1000).toISOString()) : ""].filter(Boolean).join(" · ")
+    const col = s.state === "ok" ? "var(--good)" : ["no key", "off"].includes(s.state) ? "var(--faint)" : s.state === "stale" ? "var(--fair)" : "var(--bad)";
+    const isOn = srcPicked[k] ?? s.state !== "off";
+    if (srcPicked[k] === (s.state !== "off")) delete srcPicked[k];
+    const note = !isOn ? "off · not checked" : s.state === "off" ? "turning on…" : s.state === "ok" ? [s.via ? "via " + s.via : "", s.fetched ? ago(new Date(s.fetched * 1000).toISOString()) : ""].filter(Boolean).join(" · ")
       : s.state === "no key" ? `${/accuweather/i.test(k) ? "key needed" : "free key needed"} · <a href="${s.signup}" target="_blank">sign up</a>`
       : esc(s.error || s.state) + (s.retry ? ` · tries again ${hm(new Date(s.retry * 1000).toISOString())}` : "");
-    return `<div class="src"><div class="dot" style="background:${col}"></div><div>${k}${s.keyed ? ' <small style="color:var(--faint)">(key)</small>' : ""}</div><div class="note">${note}</div><div>${forecasts.has(k) ? accBadge(k, A) : ""}</div></div>`;
-  }).join("") + `<p style="color:var(--faint);font-size:11px">To add or change a key: right-click the panel → <b>Edit API keys…</b>, paste it, save. It's used from the next refresh. Radar: RainViewer. Map: Esri.</p>` +
-    [S["Visual Crossing"]?.state && S["Visual Crossing"].state !== "no key" ? `Weather Data Provided by <a href="https://www.visualcrossing.com/" target="_blank">Visual Crossing</a>` : "",
-     S["Tomorrow.io"]?.state && S["Tomorrow.io"].state !== "no key" ? `Powered by <a href="https://www.tomorrow.io/" target="_blank">Tomorrow.io</a>` : ""]
+    const sw = s.switch && s.state !== "no key" ? `<button class="sw ${isOn ? "on" : ""}" data-src="${esc(k)}" role="switch" aria-checked="${isOn}" aria-label="${esc(k)}" title="${esc(isOn
+      ? `On. Click to switch ${k} off: WeatherDial stops contacting it and stops using its data.` : `Off: WeatherDial doesn't contact ${k}. Click to switch it on again.`)}"></button>` : "";
+    return `<div class="src ${isOn ? "" : "off"}"><div class="dot" style="background:${isOn ? col : "var(--faint)"}"></div><div${SRC_WHAT[k] ? ` title="${esc(SRC_WHAT[k])}"` : ""}>${k}${s.keyed ? ' <small style="color:var(--faint)">(key)</small>' : ""}</div><div class="note">${note}</div><div>${forecasts.has(k) && isOn ? accBadge(k, A) : ""}</div>${sw || "<div></div>"}</div>`;
+  }).join("") + `<p style="color:var(--faint);font-size:11px">The switches turn a key source off or on. Off = never contacted and not used; its key is kept. To add or change a key: right-click the panel → <b>Edit API keys…</b>, paste it, save. It's used from the next refresh. Radar: RainViewer. Map: Esri.</p>` +
+    [S["Visual Crossing"]?.state && !["no key", "off"].includes(S["Visual Crossing"].state) ? `Weather Data Provided by <a href="https://www.visualcrossing.com/" target="_blank">Visual Crossing</a>` : "",
+     S["Tomorrow.io"]?.state && !["no key", "off"].includes(S["Tomorrow.io"].state) ? `Powered by <a href="https://www.tomorrow.io/" target="_blank">Tomorrow.io</a>` : ""]
       .filter(Boolean).map(c => `<p class="credit">${c}</p>`).join("");
 }
 

@@ -99,7 +99,8 @@ forecasters' discussion). Elsewhere everything else still works.
   home energy, dog walking). Green is good for you or for that activity, yellow is so-so, red
   is poor or risky.
 - **Forecaster:** the written forecast discussion from your NWS office.
-- **Sources:** which sources are working, with sign-up links for the optional keys.
+- **Sources:** which sources are working, with sign-up links for the optional keys and an
+  on/off switch for each key source.
 - **Compact mode:** just current conditions plus 4 days.
 
 | 16-Day | Compare sources | Radar |
@@ -201,6 +202,7 @@ Run `Install.bat` again any time to change your answers (press Enter to keep eac
 | `weather_display_dir` | Optional. The Weather Display folder, only if Weather Display runs your station (see below). |
 | `tempest_udp_port` | Optional, default 50222: the port the Tempest hub broadcasts on. |
 | `index_groups` | Optional. Which AccuWeather indices the Health tab shows, and in which groups, e.g. `{"Health": [21, 30, -14], "Outdoors": [3, 20, 13]}`. Run `python weather.py --indices` to list every index with its number. |
+| `sources_off` | Optional. Key sources that are switched off, e.g. `["AccuWeather MinuteCast"]`. Easiest to change with the switches on the Sources tab. |
 | `accuracy_backfill_days` | Optional, default 30. How many past days to fill in for the accuracy scores when you first start (the global models' past forecasts from Open-Meteo, and your Tempest's actual highs and lows). |
 | `alert_notify` | Which weather alerts pop up a Windows notification: `"severe"` (only Severe and Extreme, e.g. most warnings), `"moderate"` (default; also most watches and advisories), `"all"` (also minor statements) or `"off"`. Every alert still shows on the panel and the tray icon. |
 | `lightning_notify_miles` | Notify when your Tempest detects lightning within this many miles (default 10). `0` = off. |
@@ -262,7 +264,14 @@ forecast in the average.
 | Tomorrow.io | `tomorrowio`: free at tomorrow.io | About 5-day and hourly forecast; **rain or snow minute by minute for the next hour** (shown in the MinuteCast bar whenever AccuWeather MinuteCast isn't available); ice expected from freezing rain or sleet and snow on the ground, in the day details. About 96 calls a day (the free plan allows about 500). Credit shown on the Sources tab. | every 15 min |
 
 **Adding a key:** right-click the panel → **Edit API keys…**, paste the key between the
-quotes, and save. It's used from the next refresh. To stop using a source, clear its key.
+quotes, and save. It's used from the next refresh.
+
+**Switching a source off:** use its switch on the **Sources** tab. WeatherDial then never
+contacts it and doesn't use its data, but keeps its key, so you can switch it back on any
+time. Handy for parts of a plan you don't have, e.g. AccuWeather MinuteCast and indices after
+the trial. The free sources have no switch (the panel needs them), nor does your Tempest
+(forecasts are scored against it).
+
 `config.json` and `keys.json` stay on your PC and are never uploaded (they're git-ignored).
 
 **When a key stops working** (an expired trial, or a daily limit reached), the **Sources** tab

@@ -250,6 +250,15 @@ class Api:
         if key in ("compact", "zoom", "tab", "tabh", "pw", "theme", "acc_days", "weighted", "gstyle", "rpaused"):
             self._set(**{key: value})
 
+    def set_source(self, name, on):
+        """The on/off switches on the Sources tab: saved in config.json, used right away."""
+        with fetch_lock:
+            ok = weather.set_source(name, bool(on))
+        if ok:
+            note("source switched", "on:" if on else "off:", name)
+            threading.Thread(target=lambda: (refresh(), self.reload()), daemon=True).start()
+        return ok
+
     def toggle_lock(self):
         self._set(locked=not self._pos.get("locked", False))
         return self._pos["locked"]
