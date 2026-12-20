@@ -593,6 +593,29 @@ def tray_icon(api):
     api._window.native.Invoke(Action(create))
 
 
+def stop_request_tracking():
+    """Fix for a memory leak (as in PCDials). pywebview listens in on every web request the
+    page makes, and while it does, WebView2 keeps copies of the replies in the page's memory.
+    The panel reloads its data every 15 seconds, which cost 200-300 MB. WeatherDial doesn't
+    use this feature, so switch it off as the page is created."""
+    from webview.platforms.edgechromium import CoreWebView2WebResourceContext, EdgeChrome
+    original = EdgeChrome.on_webview_ready
+
+    def on_webview_ready(self, sender, args):
+        original(self, sender, args)
+        if not args.IsSuccess:
+            return
+        try:
+            core = sender.CoreWebView2
+            core.WebResourceResponseReceived -= self.on_web_resource_response
+            core.WebResourceRequested -= self.on_web_resource_request
+            core.RemoveWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
+        except Exception as e:   # a newer pywebview may work differently
+            note("Couldn't switch off request tracking; memory use may grow:", repr(e))
+
+    EdgeChrome.on_webview_ready = on_webview_ready
+
+
 def run_window():
     import webview
     global APP
@@ -614,6 +637,7 @@ def run_window():
 
     w.events.shown += on_shown
     threading.Thread(target=api._save_loop, daemon=True).start()
+    stop_request_tracking()
     webview.start()
     if api._dirty:
         POSITIONS_FILE.write_text(json.dumps(api._pos, indent=2), encoding="utf-8")
