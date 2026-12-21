@@ -506,6 +506,27 @@ def record_forecasts(fc_daily, today):
 RANK = {"Tempest cloud": 3, "WeatherDial log": 1}   # better source of actuals wins
 
 
+def fill_today(fc_daily, today):
+    """Some sources stop giving part of today once it has begun: AccuWeather and the NWS give a
+    day's low as that night's low (moved to the next morning, so this morning's is missing), and
+    after about 6 pm the NWS drops "Today" altogether. Fill today's missing high or low from that
+    source's own forecast made yesterday (saved by record_forecasts); marked with "from_yesterday"."""
+    saved = load_json(VDIR / "forecasts.json", {}).get(today) or {}
+    for src, days in fc_daily.items():
+        y = (saved.get(src) or {}).get("1")
+        if not y:
+            continue
+        d = next((x for x in days if x["date"] == today), None)
+        if d is None:
+            d = {"date": today}
+            days.insert(0, d)
+        filled = [k for k in ("hi", "lo") if d.get(k) is None and y.get(k) is not None]
+        for k in filled:
+            d[k] = y[k]
+        if filled:
+            d["from_yesterday"] = filled
+
+
 def record_actuals(new):
     """new: {date: {hi, lo, how}} for complete past days."""
     if not new:
@@ -1271,7 +1292,7 @@ def consensus(forecasts, field_days):
                 if d["date"] == date:
                     row["by"][name] = {k: d.get(k) for k in ("hi", "lo", "pop", "precip", "text", "icon")}
                     # extras only some sources give (Visual Crossing): kept when present
-                    row["by"][name].update({k: d[k] for k in ("desc", "desc_icon", "ptype", "snow", "snowdepth", "severe", "ice_hours", "ice", "sdepth")
+                    row["by"][name].update({k: d[k] for k in ("from_yesterday", "desc", "desc_icon", "ptype", "snow", "snowdepth", "severe", "ice_hours", "ice", "sdepth")
                                             if d.get(k) is not None})
         for k in ("hi", "lo", "pop"):
             vals = [v[k] for v in row["by"].values() if v.get(k) is not None]
@@ -1646,6 +1667,7 @@ def fetch(force=False):
             g["items"] = [x for x in g["items"] if x["days"]]
         indices = [g for g in indices if g["items"]] or None
 
+    fill_today(fc_daily, today)        # after record_forecasts: today (lead 0) is never saved as a forecast
     day_rows = consensus(fc_daily, days)
     normals = (results.get("Normals") or {}).get("normals")
     out = {

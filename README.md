@@ -304,8 +304,11 @@ Underground. Weather Display can do that upload for you.
 
 - **Daily high and low** = the average of the best-rated half of the sources that forecast
   that day (see *Best-rated sources* below), unless you switch that off. Every
-  source's low is the *calendar-day* low (that morning). AccuWeather gives the following
-  night's low instead, so its lows are moved to the next day to line up.
+  source's low is the *calendar-day* low (that morning). AccuWeather and the NWS give the
+  following night's low instead, so their lows are moved to the next day to line up. That
+  leaves them without a low for today (and the NWS drops today altogether after about 6 pm),
+  so today's missing high or low is filled from that source's forecast made yesterday (marked
+  in the tooltips and with * in a day's details).
 - **Agreement dot** (16-Day): green when all sources' highs and lows are within 5°, yellow
   within 10°, red when they're further apart. A red dot means the forecast is uncertain.
 - **Thin marks on a 16-Day bar:** the coldest low and the warmest high that any source

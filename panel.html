@@ -593,7 +593,8 @@ function renderDaily() {
     const txt = dayText(d, dd), fl = dayFlags(d);
     const name = i === 0 ? "Today" : dayName(d.date);
     const myP = periods.filter(p => p.name && periodDate(p) === d.date);
-    const srcRows = Object.entries(d.by).map(([k, v]) => `<tr><td>${k}</td><td style="color:var(--warm)">${f0(v.hi)}°</td><td style="color:var(--cold)">${f0(v.lo)}°</td><td style="color:var(--rain)">${v.pop != null ? v.pop + "%" : ""}</td><td>${esc(v.text || "")}</td></tr>`).join("");
+    const yd = (v, k) => v.from_yesterday?.includes(k) ? ` title="Forecast yesterday: ${k === "hi" ? "today's high" : "this morning's low"} is no longer in its current forecast"` : "";
+    const srcRows = Object.entries(d.by).map(([k, v]) => `<tr><td>${k}</td><td style="color:var(--warm)"${yd(v, "hi")}>${f0(v.hi)}°${yd(v, "hi") ? "*" : ""}</td><td style="color:var(--cold)"${yd(v, "lo")}>${f0(v.lo)}°${yd(v, "lo") ? "*" : ""}</td><td style="color:var(--rain)">${v.pop != null ? v.pop + "%" : ""}</td><td>${esc(v.text || "")}</td></tr>`).join("");
     return `<div class="day" data-i="${i}">
       <div class="dn">${name}<small>${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}</small></div>
       <div>${icon(dayIcon(d), 24)}</div><div class="txt" title="${esc([txt, ...fl.lines].join("\n"))}">${fl.html}${esc(txt)}</div>
@@ -918,8 +919,9 @@ function renderCompare() {
   const dev = (v, avg) => v == null || avg == null ? "" : v - avg >= 4 ? "dev-hi" : v - avg <= -4 ? "dev-lo" : "";
   const vs = (v, avg) => { if (v == null) return "no forecast"; const d = Math.round(v - avg);
     return `${f0(v)}° (${d === 0 ? "same as" : Math.abs(d) + "° " + (d > 0 ? "warmer than" : "colder than")} the ${f0(avg)}° average)`; };
+  const yTxt = v => v.from_yesterday ? `\n${v.from_yesterday.map(k => k === "hi" ? "High" : "Low").join(" and ")} from its forecast made yesterday: it no longer lists ${v.from_yesterday.length > 1 ? "them" : "it"} for today.` : "";
   const cell = (d, s, i) => { const v = d.by[s], out = W && d.used && !d.used.hi.includes(s); if (!v || (v.hi == null && v.lo == null)) return `<td style="color:var(--faint)" title="${s} has no forecast for this day">–</td>`;
-    const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nHigh ${vs(v.hi, d.hi)}\nLow ${vs(v.lo, d.lo)}${v.pop != null ? "\nChance of rain/snow " + v.pop + "%" : ""}${v.text ? "\n" + v.text : ""}` + (out ? "\nNot among the best-rated sources for this day, so not in its average (dimmed)." : "");
+    const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nHigh ${vs(v.hi, d.hi)}\nLow ${vs(v.lo, d.lo)}${yTxt(v)}${v.pop != null ? "\nChance of rain/snow " + v.pop + "%" : ""}${v.text ? "\n" + v.text : ""}` + (out ? "\nNot among the best-rated sources for this day, so not in its average (dimmed)." : "");
     return `<td title="${esc(tip)}"${out ? ' style="opacity:.4"' : ""}><span class="${dev(v.hi, d.hi)}">${f0(v.hi)}</span><span style="color:var(--faint)">/</span><span class="${dev(v.lo, d.lo)}">${f0(v.lo)}</span></td>`; };
   let h = `<h4>Highs / lows by source</h4>${accSelector(A)}<table class="cmp"><tr><th></th><th title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
   h += srcs.map(s => `<tr>${nameCell(s)}<td>${accBadge(s, A)}</td>${days.map((d, i) => cell(d, s, i)).join("")}</tr>`).join("");
