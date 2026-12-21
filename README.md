@@ -64,9 +64,9 @@ forecasters' discussion). Elsewhere everything else still works.
   so these are shown as "what's typical" and "which way it leans", not as a forecast.
 - **Compare:** every source's highs and lows side by side, plus the current readings from
   your station, the nearest airport and the model.
-- **Accuracy** (Compare and Sources): a badge per source showing how close its next-day
-  forecasts have come to what your own station measured, over a period you choose (default
-  30 days). See *How accuracy is scored* below.
+- **Accuracy** (Compare and Sources): a badge per source showing how close its forecasts
+  have come to what your own station measured, over a period you choose (default 30 days),
+  for forecasts made 1 to 5 days ahead (you pick). See *How accuracy is scored* below.
 - **Radar:** an animated loop of the last 80 minutes, starting on the newest frame.
   ⏸ Pause / ▶ Play, ◀ ▶ to step one frame at a time, **Latest** to jump to the newest frame
   (pausing is remembered).
@@ -343,9 +343,16 @@ Underground. Weather Display can do that upload for you.
   tends to run warm or cold at your place, and its rank. Hover **Accuracy ⓘ** for an
   explanation.
 - **Choose the period** with the *over the last … days* box (7, 14, 30, 60, 90, 180 or 365;
-  default 30). Your choice is remembered.
-- **Getting started:** the five global models are filled in at once for the last 30 days from
-  Open-Meteo's archive of past runs. NWS, AccuWeather, Weather.com, Pirate Weather, WeatherAPI
+  default 30), and **how far ahead** with the *… days ahead* box: 1 scores the forecasts made
+  the day before, 5 those made five days before. Both choices are remembered.
+- **Each forecast day uses its own range,** whatever the boxes show: tomorrow's sources are
+  picked and weighted by their 1-day-ahead scores, the day after by 2-day scores, and so on;
+  day 5 and beyond use 5-day scores (WeatherDial saves forecasts up to 5 days ahead). A
+  source that's excellent for tomorrow but weak a week out counts accordingly. The hourly line
+  does the same for each hour's day.
+- **Getting started:** the five global models' 1-day-ahead scores are filled in at once for the
+  last 30 days from Open-Meteo's archive of past runs (2 to 5 days ahead build up as WeatherDial
+  saves them; until a range has 7 days of scores, the nearer range's scores are used). NWS, AccuWeather, Weather.com, Pirate Weather, WeatherAPI
   and Tempest's forecast don't publish past forecasts, so they start scoring from the day
   WeatherDial first saves them. Until a source has 3 days, its badge shows how many it has
   so far.

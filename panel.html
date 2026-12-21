@@ -738,18 +738,23 @@ function periodDate(p) {
 
 // ---------------------------------------------------------------- accuracy (forecast vs your station)
 let accDays = 30;   // the period scored; changed with the "over the last … days" box (remembered)
-const ACC_CHOICES = [7, 14, 30, 60, 90, 180, 365];
-const ACC_EXPLAIN = "Accuracy: how close each source's next-day forecast (the one made the day before) came to the " +
-  "high and low your own station actually measured.\n±3.3° = on average its high and low were 3.3° off. Lower is better.\n" +
+let accLead = 1;    // which forecasts the badges score: made 1-5 days ahead (remembered)
+const ACC_CHOICES = [7, 14, 30, 60, 90, 180, 365], LEADS = [1, 2, 3, 4, 5];
+const aheadTxt = L => L === 1 ? "the day before" : `${L} days before`;
+const ACC_EXPLAIN = "Accuracy: how close each source's forecast came to the high and low your own station actually " +
+  "measured. Pick how far ahead the forecast was made: 1 = the day before (next-day forecast), 5 = five days before.\n" +
+  "±3.3° = on average its high and low were 3.3° off. Lower is better.\n" +
   "Colour = rank among the sources over the chosen period: green most accurate, red least.\n" +
-  "Hover a badge for that source's details. Change the period with the 'over the last … days' box.\n" +
+  "The forecast itself always uses the matching range for each day: tomorrow is picked and weighted by 1-day scores, " +
+  "the day after by 2-day scores, and so on (days 5-16 use 5-day scores). The picker only changes which scores you see.\n" +
+  "Hover a badge for that source's details.\n" +
   "The global models were filled in from Open-Meteo's archive of past runs; other sources are scored " +
   "from the day WeatherDial started saving their forecasts.";
 
-function accuracy() {
+function accuracy(lead = accLead) {
   const rows = (D.verify || []).slice(0, accDays), per = {};
   for (const r of rows)
-    for (const [s, f] of Object.entries(r.fc))
+    for (const [s, f] of Object.entries((lead === 1 ? r.fc : r.ahead?.[lead]) || {}))
       for (const k of ["hi", "lo"])
         if (f[k] != null && r.actual[k] != null) {
           const p = per[s] ??= { hi: [], lo: [], days: new Set() };
@@ -764,7 +769,7 @@ function accuracy() {
   }
   const ranked = Object.entries(out).filter(([, a]) => a.n >= 3).sort((a, b) => a[1].mae - b[1].mae);
   ranked.forEach(([s], i) => { out[s].rank = i + 1; out[s].of = ranked.length; });
-  return { by: out, days: rows.length };
+  return { by: out, days: rows.length, lead };
 }
 // Weighted averages: each source counts 1 / (its average miss)², so more accurate sources count
 // more. Needs 7 scored days, else the source counts as a typical one; weights are kept between
@@ -783,35 +788,46 @@ function sourceWeights(A) {
 // days rank as a typical source. Near days get the top-rated sources; far days, where only a few
 // sources reach, use the best of whatever does - so there are no gaps or one-source days.
 const BEST_MIN = 3;
-let missOf = {}, missTypical = 0;
-function bestHalf(srcs) {
-  if (!W || srcs.length <= BEST_MIN) return srcs;
-  const keep = Math.max(BEST_MIN, Math.ceil(srcs.length / 2));
-  return [...srcs].sort((a, b) => (missOf[a] ?? missTypical) - (missOf[b] ?? missTypical) || a.localeCompare(b)).slice(0, keep);
+// Each forecast day is ranked and weighted by the scores for its own range: SC[1] for tomorrow (and
+// today), SC[2] for the day after, ... SC[5] for day 5 and beyond. W = SC[1].W, also used as "on".
+let SC = {};
+const leadOfDay = i => Math.min(5, Math.max(1, i));
+function bestHalf(srcs, L = 1) {
+  const sc = SC[L];
+  if (!W || !sc || srcs.length <= BEST_MIN) return srcs;
+  const keep = Math.max(BEST_MIN, Math.ceil(srcs.length / 2)), m = s => sc.missOf[s] ?? sc.missTypical;
+  return [...srcs].sort((a, b) => m(a) - m(b) || a.localeCompare(b)).slice(0, keep);
 }
-function wavg(pairs) {           // [[source, value]] -> weighted (or plain) average
+function wavg(pairs, L = 1) {           // [[source, value]] -> weighted (or plain) average
+  const w0 = W ? (SC[L]?.W || W) : null;
   let sum = 0, wsum = 0;
-  for (const [s, v] of pairs) { const w = W ? (W[s] ?? W._typical) : 1; sum += v * w; wsum += w; }
+  for (const [s, v] of pairs) { const w = w0 ? (w0[s] ?? w0._typical) : 1; sum += v * w; wsum += w; }
   return wsum ? sum / wsum : null;
 }
 const usedTxt = (used, all) => used.length < all ? `the best-rated ${used.length} of ${all} sources (${used.join(", ")})` : `all ${all} sources`;
 function applyWeights() {
-  const A = accuracy();
-  W = weighted ? sourceWeights(A) : null;
-  missOf = {}; for (const [s, a] of Object.entries(A.by)) if (a.n >= 7) missOf[s] = a.mae;
-  const ms = Object.values(missOf).sort((a, b) => a - b); missTypical = ms.length ? ms[Math.floor(ms.length / 2)] : 0;
-  for (const d of D.days) {
-    d.used = {}; d.avail = {};
+  SC = {};
+  for (const L of LEADS) {
+    const A = accuracy(L), missOf = {};
+    for (const [s, a] of Object.entries(A.by)) if (a.n >= 7) missOf[s] = a.mae;
+    const ms = Object.values(missOf).sort((a, b) => a - b);
+    SC[L] = { W: sourceWeights(A), missOf, missTypical: ms.length ? ms[Math.floor(ms.length / 2)] : 0 };
+    if (L > 1 && !SC[L].W) SC[L] = SC[L - 1];        // not enough history that far ahead yet
+  }
+  W = weighted ? SC[1].W : null;
+  D.days.forEach((d, i) => {
+    const L = leadOfDay(i);
+    d.lead = L; d.used = {}; d.avail = {};
     for (const k of ["hi", "lo"]) {
       if (d[k + "_simple"] === undefined) d[k + "_simple"] = d[k];
       const have = Object.entries(d.by).filter(([, v]) => v[k] != null).map(([s]) => s);
       d.avail[k] = have.length;
       if (!W) { d[k] = d[k + "_simple"]; d.used[k] = have; continue; }
-      d.used[k] = bestHalf(have);
-      const a = wavg(d.used[k].map(s => [s, d.by[s][k]]));
+      d.used[k] = bestHalf(have, L);
+      const a = wavg(d.used[k].map(s => [s, d.by[s][k]]), L);
       if (a != null) d[k] = Math.round(a);
     }
-  }
+  });
   hourlyLine();
   for (const h of D.hourly) {      // feels-like moves with the line (it came from the model's own temperature)
     if (h.feels_raw === undefined) h.feels_raw = h.feels;
@@ -831,8 +847,9 @@ function hourlyLine() {
   for (const h of D.hourly) {
     if (h.temp_nws === undefined) h.temp_nws = h.temp;     // what the backend sent (NWS where it has hours)
     const have = Object.entries(h.by || {}).filter(([, v]) => v != null).map(([s]) => s);
-    h.used = bestHalf(have); h.avail = have.length;
-    h.temp_avg = wavg(h.used.map(s => [s, h.by[s]])) ?? h.temp_nws;
+    const L = leadOfDay(Math.round((new Date(h.t.slice(0, 10) + "T12:00") - new Date(D.days[0].date + "T12:00")) / 86400000));
+    h.used = bestHalf(have, L); h.avail = have.length;
+    h.temp_avg = wavg(h.used.map(s => [s, h.by[s]]), L) ?? h.temp_nws;
     h.temp = h.temp_avg; h.adj = 0;
   }
   blend = null;
@@ -850,10 +867,13 @@ function hourlyLine() {
     h.adj = off * f; h.temp = h.temp_avg + h.adj; });
   blend = { off, station: n.station, until: new Date(nowMs + BLEND_H * 3600000) };
 }
-const shareOf = s => { if (!W) return null; const u = D.days[1]?.used?.hi || [];
+// Share of the forecast for the day as far ahead as the picker (tomorrow for 1, in 5 days for 5).
+const shareDay = () => D.days[accLead];
+const shareDayTxt = () => accLead === 1 ? "tomorrow's average" : `the average for ${dayName(shareDay()?.date || D.days[0].date, true)} (${accLead} days ahead)`;
+const shareOf = s => { const d = shareDay(); if (!W || !d) return null; const u = d.used?.hi || [], w = SC[accLead]?.W || W;
   if (!u.includes(s)) return 0;
-  const tot = u.reduce((t, x) => t + (W[x] ?? W._typical), 0);
-  return Math.round((W[s] ?? W._typical) / tot * 100); };
+  const tot = u.reduce((t, x) => t + (w[x] ?? w._typical), 0);
+  return Math.round((w[s] ?? w._typical) / tot * 100); };
 
 function accBadge(src, A) {
   const a = A.by[src];
@@ -862,20 +882,21 @@ function accBadge(src, A) {
     const share = shareOf(src);
     return `<span class="acc none" title="${esc(`${src}: not enough history yet (${n} day${n === 1 ? "" : "s"} scored, needs 3).\n` +
       "WeatherDial saves each source's forecasts and checks them against your station every day, so this fills in by itself." +
-      (share ? `\nIn tomorrow's average it counts as a typical source for now (about ${share}%).` : share === 0 ? "\nIt is not among tomorrow's best-rated half, so it isn't in tomorrow's average." : ""))}">${n ? n + "d" : "…"}</span>`;
+      (share ? `\nIn ${shareDayTxt()} it counts as a typical source for now (about ${share}%).` : share === 0 ? `\nIt is not among the best-rated half for ${shareDayTxt()}, so it isn't used there.` : ""))}">${n ? n + "d" : "…"}</span>`;
   }
   const g = a.of > 1 ? 5 - 4 * (a.rank - 1) / (a.of - 1) : 5;
   const lean = Math.abs(a.bias) < 0.75 ? "No consistent lean warm or cold."
     : `Tends to run ${Math.abs(a.bias).toFixed(1)}° too ${a.bias > 0 ? "warm" : "cold"}.`;
   const share = shareOf(src);
-  const tip = `${src}: next-day forecast vs your station, last ${accDays} days (${a.n} days scored)\n` +
+  const tip = `${src}: forecast made ${aheadTxt(A.lead)} vs your station, last ${accDays} days (${a.n} days scored)\n` +
     `Off by ${a.mae.toFixed(1)}° on average (highs ${a.mhi?.toFixed(1) ?? "–"}°, lows ${a.mlo?.toFixed(1) ?? "–"}°).\n` +
     `${lean}\nRanks #${a.rank} of ${a.of}. Lower is better.` +
-    (share ? `\nShare of tomorrow's average: about ${share}%${a.n < 7 ? " (counts as a typical source until it has 7 days)" : ""}.` : share === 0 ? "\nNot among tomorrow's best-rated half, so it isn't in tomorrow's average." : "");
+    (share ? `\nShare of ${shareDayTxt()}: about ${share}%${a.n < 7 ? " (counts as a typical source until it has 7 days)" : ""}.` : share === 0 ? `\nNot among the best-rated half for ${shareDayTxt()}, so it isn't used there.` : "");
   return `<span class="acc" style="background:${goodCol(Math.round(g))}" title="${esc(tip)}">±${a.mae.toFixed(1)}°</span>`;
 }
 const WEIGHT_EXPLAIN = "On: each day's high and low (and each hour of the line) uses only the best-rated half of the " +
-  "sources that forecast it - at least 3 - ranked by accuracy at your place over the period chosen beside it. " +
+  "sources that forecast it - at least 3 - ranked by accuracy at your place over the period chosen beside it, " +
+  "using the scores for that day's range (tomorrow: 1 day ahead, the day after: 2 days ahead, ... 5 days and beyond: 5 days ahead). " +
   "Near days get the top sources; far days, where fewer sources reach, use the best of the ones that do.\n" +
   "Those sources are averaged with the more accurate ones counting more: weight = 1 ÷ (its average miss)², " +
   "kept between ⅓ and 3 times a typical source's weight. Sources with less than 7 days of history rank and count as typical.\n" +
@@ -883,12 +904,15 @@ const WEIGHT_EXPLAIN = "On: each day's high and low (and each hour of the line) 
 function accSelector(A) {
   return `<div class="accbar"><span title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ over the last
     <select class="accsel">${ACC_CHOICES.map(n => `<option value="${n}" ${n === accDays ? "selected" : ""}>${n}</option>`).join("")}</select>
-    days</span> <small>(${A.days} day${A.days === 1 ? "" : "s"} of your station's highs and lows so far)</small>
+    days,
+    <select class="leadsel" title="${esc("How far ahead the scored forecasts were made: 1 = the day before, 5 = five days before. The forecast always uses the matching range for each day; this only changes the scores shown.")}">${LEADS.map(n => `<option value="${n}" ${n === accLead ? "selected" : ""}>${n}</option>`).join("")}</select>
+    day${accLead === 1 ? "" : "s"} ahead</span> <small>(${A.days} day${A.days === 1 ? "" : "s"} of your station's highs and lows so far)</small>
     <label class="wtog" title="${esc(WEIGHT_EXPLAIN)}"><input type="checkbox" class="wchk" ${weighted ? "checked" : ""}> Use the best-rated sources ⓘ</label></div>`;
 }
 document.addEventListener("change", e => {
   const t = e.target;
   if (t.classList.contains("accsel")) { accDays = +t.value; app()?.remember("acc_days", accDays); }
+  else if (t.classList.contains("leadsel")) { accLead = +t.value; app()?.remember("acc_lead", accLead); }
   else if (t.classList.contains("wchk")) { weighted = t.checked; app()?.remember("weighted", weighted); }
   else return;
   applyWeights(); render();
@@ -926,7 +950,7 @@ function renderCompare() {
   let h = `<h4>Highs / lows by source</h4>${accSelector(A)}<table class="cmp"><tr><th></th><th title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
   h += srcs.map(s => `<tr>${nameCell(s)}<td>${accBadge(s, A)}</td>${days.map((d, i) => cell(d, s, i)).join("")}</tr>`).join("");
   const avgTip = d => W
-    ? `Average of ${usedTxt(d.used.hi, d.avail.hi)}, the more accurate ones counting more: high ${f0(d.hi)}°, low ${f0(d.lo)}°.\nPlain average of every source would be ${f0(d.hi_simple)}° / ${f0(d.lo_simple)}°.`
+    ? `Average of ${usedTxt(d.used.hi, d.avail.hi)}, ranked by their accuracy ${d.lead} day${d.lead === 1 ? "" : "s"} ahead, the more accurate ones counting more: high ${f0(d.hi)}°, low ${f0(d.lo)}°.\nPlain average of every source would be ${f0(d.hi_simple)}° / ${f0(d.lo_simple)}°.`
     : `Average of ${d.hi_n} sources, all counting the same: high ${f0(d.hi)}°, low ${f0(d.lo)}°`;
   h += `<tr class="cons"><td title="${esc(W ? WEIGHT_EXPLAIN : "Every source counts the same.")}">${W ? "Best-rated avg ⓘ" : "Average"}</td><td></td>${days.map(d => `<td title="${esc(avgTip(d))}">${f0(d.hi)}/${f0(d.lo)}</td>`).join("")}</tr>`;
   h += `<tr><td style="color:var(--dim)">Spread (highs)</td><td></td>${days.map(d => `<td style="color:var(--dim)" title="Warmest high ${d.hi_max}° minus coldest high ${d.hi_min}°. Bigger = the sources disagree more.">${d.hi_max - d.hi_min}°</td>`).join("")}</tr></table>`;
@@ -1639,6 +1663,7 @@ window.addEventListener("pywebviewready", async () => {
   if (s.pw) setPanelWidth(s.pw, false);
   setTheme(s.theme || "dark", false);
   if (s.acc_days) accDays = s.acc_days;
+  if (LEADS.includes(s.acc_lead)) accLead = s.acc_lead;
   if (s.weighted === false) weighted = false;
   if (s.gstyle) gStyle = s.gstyle;
   if (s.rpaused) radarPaused = true;
@@ -1667,8 +1692,9 @@ async function load(force) {
 load().then(() => {   // ?tab=daily / ?compact: open that way (used for screenshots)
   if (Q.get("tab")) showTab(Q.get("tab"));
   if (Q.has("compact")) setCompact(true);
-  if (Q.get("acc") || Q.has("simple")) {
+  if (Q.get("acc") || Q.get("lead") || Q.has("simple")) {
     if (Q.get("acc")) accDays = +Q.get("acc");
+    if (Q.get("lead")) accLead = +Q.get("lead");
     if (Q.has("simple")) weighted = false;
     applyWeights(); render();
   }

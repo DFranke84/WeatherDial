@@ -730,8 +730,11 @@ def verify_table(today, keep=365, off=()):
     for date in sorted(act, reverse=True)[:keep]:
         if date >= today:
             continue
-        fc = {src: v["1"] for src, v in (arc.get(date) or {}).items() if "1" in v and src not in off}
-        rows.append({"date": date, "actual": act[date], "fc": fc})
+        saved = {src: v for src, v in (arc.get(date) or {}).items() if src not in off}
+        fc = {src: v["1"] for src, v in saved.items() if "1" in v}
+        # the same day's forecasts made 2-5 days before, for accuracy further ahead
+        ahead = {L: {src: v[L] for src, v in saved.items() if L in v} for L in ("2", "3", "4", "5")}
+        rows.append({"date": date, "actual": act[date], "fc": fc, "ahead": {L: f for L, f in ahead.items() if f}})
     return rows
 
 
