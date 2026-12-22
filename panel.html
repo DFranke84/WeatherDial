@@ -410,13 +410,13 @@ function render() {
   const rateTxt = (v, unit, dec) => v == null ? "" : `${v > 0 ? "▲ +" : v < 0 ? "▼ −" : "● "}${Math.abs(v).toFixed(dec)}${unit}`;
   const rateCol = v => v == null || Math.abs(v) < 0.05 ? "var(--dim)" : v > 0 ? "var(--warm)" : "var(--cold)";
   const actTip = act ? `Measured by your station today${act.since && act.since !== "00:00" ? ` (since ${hhmm(act.since)}, when WeatherDial started)` : " (since midnight)"}:\n` +
-    `High ${act.hi.toFixed(1)}°F at ${hhmm(act.hi_at) || "–"}, low ${act.lo.toFixed(1)}°F at ${hhmm(act.lo_at) || "–"}.\nThe "Forecast" line above is the forecast for the whole day.` : "";
+    `High ${act.hi.toFixed(1)}°F at ${hhmm(act.hi_at) || "–"}, low ${act.lo.toFixed(1)}°F at ${hhmm(act.lo_at) || "–"}.\nThe "Forecast" line above gives the whole day's high and how cold it gets overnight, through tomorrow morning.` : "";
   $("now").innerHTML = `<div>${icon(n.icon, 70, isNight())}</div>
     <div><div class="big">${f0(n.temp)}<sup>°F</sup></div>
       ${tr != null ? `<div class="rate" style="color:${rateCol(tr)}" title="Temperature change over the last hour: ${tr > 0 ? "+" : ""}${tr.toFixed(1)}°F">${rateTxt(tr, "°/hr", 1)}</div>` : ""}
       <div class="feels" title="Feels like: wind chill when cold and windy, heat index when hot and humid">feels ${f0(n.feels)}°</div></div>
     <div><div class="cond">${esc(n.text || "")}</div>
-      <div class="hilo" title="${esc(`Forecast high and low for today: the average of ${W ? usedTxt(today.used.hi, today.avail.hi) + ', the more accurate ones counting more' : 'all sources'}`)}"><span class="lbl">Forecast</span> <b>${f0(today.hi)}°</b> / <b>${f0(today.lo)}°</b> <small>high / low</small></div>
+      <div class="hilo" title="${esc(`Forecast high for today, and the low overnight tonight (6 pm to 9 am, before it warms up again): the average of ${W ? usedTxt(today.used.hi, today.avail.hi) + ', the more accurate ones counting more' : 'all sources'}`)}"><span class="lbl">Forecast</span> <b>${f0(today.hi)}°</b> / <b>${f0(today.lo)}°</b> <small>high / low</small></div>
       ${act ? `<div class="hilo" title="${esc(actTip)}"><span class="lbl">So far</span> <b>${f0(act.hi)}°</b> / <b>${f0(act.lo)}°</b> <small>${hhmm(act.hi_at)} / ${hhmm(act.lo_at)}</small></div>` : ""}
       <div class="from">from ${esc(n.station || "–")} · ${n.age_s != null ? (n.age_s < 60 ? n.age_s + " s ago" : ago(n.time)) : ago(n.time)}</div></div>
     <div class="clock"><div class="tm" id="clkT"></div><div class="dt" id="clkD"></div></div>`;
@@ -631,14 +631,14 @@ function renderDaily() {
     const txt = dayText(d, dd), fl = dayFlags(d);
     const name = i === 0 ? "Today" : dayName(d.date);
     const myP = periods.filter(p => p.date === d.date);
-    const yd = (v, k) => v.from_yesterday?.includes(k) ? ` title="Forecast yesterday: ${k === "hi" ? "today's high" : "this morning's low"} is no longer in its current forecast"` : "";
+    const yd = (v, k) => v.from_yesterday?.includes(k) ? ` title="Forecast yesterday: ${k === "hi" ? "today's high" : "tonight's low"} is no longer in its current forecast"` : "";
     const srcRows = Object.entries(d.by).map(([k, v]) => `<tr><td>${k}</td><td style="color:var(--warm)"${yd(v, "hi")}>${f0(v.hi)}°${yd(v, "hi") ? "*" : ""}</td><td style="color:var(--cold)"${yd(v, "lo")}>${f0(v.lo)}°${yd(v, "lo") ? "*" : ""}</td><td style="color:var(--rain)">${v.pop != null ? v.pop + "%" : ""}</td><td>${esc(v.text || "")}</td></tr>`).join("");
     return `<div class="day" data-i="${i}">
       <div class="dn">${name}<small>${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}</small></div>
       <div>${icon(dayIcon(d), 24)}</div><div class="txt" title="${esc([txt, ...fl.lines].join("\n"))}">${fl.html}${esc(txt)}</div>
       <div class="pop">${d.pop ? d.pop + "%" : ""}</div>
       <div class="lo">${f0(d.lo)}°</div>
-      <div class="bar" title="${esc(`${name}: low ${f0(d.lo)}°, high ${f0(d.hi)}° (${W ? "average of " + usedTxt(d.used.hi, d.avail.hi) + ", the more accurate ones counting more" : "average of all sources"}).\n` +
+      <div class="bar" title="${esc(`${name}: high ${f0(d.hi)}°, then an overnight low of ${f0(d.lo)}° (${W ? "average of " + usedTxt(d.used.hi, d.avail.hi) + ", the more accurate ones counting more" : "average of all sources"}).\n` +
         `Coloured bar: from the low to the high, shaded blue (cold) through to red (warm).\n` +
         (d.lo_min != null || d.hi_max != null ? `Thin tick marks at each end: the full spread of what the sources predict, from the coldest low (${f0(d.lo_min ?? d.lo)}°) to the warmest high (${f0(d.hi_max ?? d.hi)}°). Ticks far from the coloured bar mean the sources disagree.\n` : "") +
         `The grey track is the same scale for every day (coldest to warmest of the 16 days), so further right = warmer.`)}"><div class="sp" style="left:${pct(d.lo_min ?? d.lo)}%;width:${pct(d.hi_max ?? d.hi) - pct(d.lo_min ?? d.lo)}%"></div>
@@ -697,13 +697,13 @@ function renderMonth(more = true) {      // more = false: just the month
   for (let dd = new Date(y, m - 1, 1); dd.getMonth() === m - 1; dd.setDate(dd.getDate() + 1)) {
     const ds = ymd(dd);
     if (fc[ds] != null) inMonth.push([Math.round(D.days[fc[ds]].hi), Math.round(D.days[fc[ds]].lo)]);
-    else if (act[ds]) inMonth.push([Math.round(act[ds].actual.hi), Math.round(act[ds].actual.lo)]);
+    else if (act[ds]) inMonth.push([Math.round(act[ds].actual.hi), act[ds].actual.lo != null ? Math.round(act[ds].actual.lo) : null]);
   }
-  const topHi = inMonth.length ? Math.max(...inMonth.map(v => v[0])) : null, botLo = inMonth.length ? Math.min(...inMonth.map(v => v[1])) : null;
+  const topHi = inMonth.length ? Math.max(...inMonth.map(v => v[0])) : null, botLo = inMonth.length ? Math.min(...inMonth.map(v => v[1]).filter(v => v != null)) : null;
   const mName = new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long" });
   const ext = (hi, lo, out, fcst) => {      // badges, tooltip lines and number classes for this day
     if (out) return { b: "", t: "", h: "", l: "", c: "" };
-    const isHi = Math.round(hi) === topHi, isLo = Math.round(lo) === botLo, w = fcst ? " (forecast)" : " (measured)";
+    const isHi = Math.round(hi) === topHi, isLo = lo != null && Math.round(lo) === botLo, w = fcst ? " (forecast)" : " (measured)";
     return { b: (isHi ? `<span class="xb hot" title="Warmest high in ${mName}">▲</span>` : "") + (isLo ? `<span class="xb cold" title="Coldest low in ${mName}">▼</span>` : ""),
              t: (isHi ? `\n▲ Warmest high of ${mName}${w}.` : "") + (isLo ? `\n▼ Coldest low of ${mName}${w}.` : ""),
              h: isHi ? " xhi" : "", l: isLo ? " xlo" : "", c: isHi || isLo ? " xday" : "" };
@@ -719,11 +719,11 @@ function renderMonth(more = true) {      // more = false: just the month
       const isToday = ds === today;
       const wet = dd.snow >= 0.1 ? `❄ ${dd.snow.toFixed(1)}"` : x.pop ? `${x.pop}%` : "";
       const tip = `${long}${isToday ? " (today)" : ""}\n${txt ? txt + "\n" : ""}${fl.lines.map(l => "⚠ " + l + "\n").join("")}` +
-        `Forecast high ${f0(x.hi)}°, low ${f0(x.lo)}° (average of ${W ? usedTxt(x.used.hi, x.avail.hi) : "all " + (x.hi_n || Object.keys(x.by).length) + " sources"}; all sources: ` +
+        `Forecast high ${f0(x.hi)}°, overnight low ${f0(x.lo)}° (average of ${W ? usedTxt(x.used.hi, x.avail.hi) : "all " + (x.hi_n || Object.keys(x.by).length) + " sources"}; all sources: ` +
         `highs ${f0(x.hi_min)}–${f0(x.hi_max)}°, lows ${f0(x.lo_min)}–${f0(x.lo_max)}°)\n` +
         (x.pop ? `Chance of rain or snow ${x.pop}%` + (dd.snow ? `, snow about ${dd.snow.toFixed(1)}"` : dd.precip ? `, about ${dd.precip.toFixed(2)}"` : "") + "\n" : "") +
         (x.agree ? `Sources agree: ${agreeTxt[x.agree]}\n` : "") +
-        (isToday && g ? `Measured so far today: high ${f0(g.hi)}°, low ${f0(g.lo)}°\n` : "") +
+        (isToday && g ? `Measured since midnight: high ${f0(g.hi)}°, low ${f0(g.lo)}°\n` : "") +
         normTxt(ds).slice(1) + `\nClick for the details on the 16-Day tab.` + ext(x.hi, x.lo, out, true).t;
       const e = ext(x.hi, x.lo, out, true);
       cells += `<div class="c fc${out}${isToday ? " today" : ""}${e.c}" data-i="${i}" title="${esc(tip)}"><div class="dn">${num}${e.b}</div><div class="ic">${icon(dayIcon(x), 20)}</div>
@@ -732,14 +732,14 @@ function renderMonth(more = true) {      // more = false: just the month
         <div class="strip" style="background:linear-gradient(90deg,${tempColor(x.lo)},${tempColor(x.hi)})"></div></div>`;
     } else if (act[ds]) {
       const r = act[ds], fh = fcAvg(r.fc, "hi"), fl = fcAvg(r.fc, "lo");
-      const miss = fh != null && fl != null ? (Math.abs(fh - r.actual.hi) + Math.abs(fl - r.actual.lo)) / 2 : null;
-      const tip = `${long}\nMeasured by your station: high ${r.actual.hi.toFixed(1)}°F, low ${r.actual.lo.toFixed(1)}°F.` +
-        (fh != null ? `\nForecast the day before (${W ? "average of the best-rated sources" : "average of all sources"}): high ${f0(fh)}°, low ${f0(fl)}°, off by ${miss.toFixed(1)}° on average.` : "") + normTxt(ds);
+      const miss = fh != null && fl != null && r.actual.lo != null ? (Math.abs(fh - r.actual.hi) + Math.abs(fl - r.actual.lo)) / 2 : null;
+      const tip = `${long}\nMeasured by your station: high ${r.actual.hi.toFixed(1)}°F, ${r.actual.lo != null ? `overnight low ${r.actual.lo.toFixed(1)}°F` : "overnight low not in yet (known after 9 am the next morning)"}.` +
+        (fh != null ? `\nForecast the day before (${W ? "average of the best-rated sources" : "average of all sources"}): high ${f0(fh)}°, low ${f0(fl)}°${miss != null ? `, off by ${miss.toFixed(1)}° on average` : ""}.` : "") + normTxt(ds);
       const e = ext(r.actual.hi, r.actual.lo, out, false);
       cells += `<div class="c past${out}${e.c}" title="${esc(tip + e.t)}"><div class="dn">${num}${e.b}</div>
         <div class="t"><span class="h${e.h}">${f0(r.actual.hi)}°</span> <span class="l${e.l}">${f0(r.actual.lo)}°</span></div>
         <div class="m">measured${miss != null ? `<br>forecast ±${miss.toFixed(0)}°` : ""}</div>
-        <div class="strip" style="background:linear-gradient(90deg,${tempColor(r.actual.lo)},${tempColor(r.actual.hi)});opacity:.5"></div></div>`;
+        <div class="strip" style="background:linear-gradient(90deg,${tempColor(r.actual.lo ?? r.actual.hi)},${tempColor(r.actual.hi)});opacity:.5"></div></div>`;
     } else if (ds > today && normOf(ds)) {
       // beyond the forecast: the normal for the date, plus the seasonal outlook's lean for that week
       hasNormals = true;
@@ -792,7 +792,8 @@ const ACC_CHOICES = [7, 14, 30, 60, 90, 180, 365], LEADS = [1, 2, 3, 4, 5];
 const aheadTxt = L => L === 1 ? "the day before" : `${L} days before`;
 const ACC_EXPLAIN = "Accuracy: how close each source's forecast came to the high and low your own station actually " +
   "measured. Pick how far ahead the forecast was made: 1 = the day before (next-day forecast), 5 = five days before.\n" +
-  "±3.3° = on average its high and low were 3.3° off. Lower is better.\n" +
+  "±3.3° = on average its high and low were 3.3° off. Lower is better. The low is the overnight low after that day, " +
+  "so a day is scored after 9 am the next morning.\n" +
   "Colour = rank among the sources over the chosen period: green most accurate, red least.\n" +
   "The forecast itself always uses the matching range for each day: tomorrow is picked and weighted by 1-day scores, " +
   "the day after by 2-day scores, and so on (days 5-16 use 5-day scores). The picker only changes which scores you see.\n" +
@@ -800,12 +801,13 @@ const ACC_EXPLAIN = "Accuracy: how close each source's forecast came to the high
   "The global models were filled in from Open-Meteo's archive of past runs; other sources are scored " +
   "from the day WeatherDial started saving their forecasts.";
 
+const whole = f => f?.hi != null && f?.lo != null;
 function accuracy(lead = accLead, rows = (D.verify || []).slice(0, accDays)) {
   const per = {};
   for (const r of rows)
     for (const [s, f] of Object.entries((lead === 1 ? r.fc : r.ahead?.[lead]) || {}))
-      for (const k of ["hi", "lo"])
-        if (f[k] != null && r.actual[k] != null) {
+      if (whole(f) && whole(r.actual))       // both or neither: highs alone are easier to get right
+        for (const k of ["hi", "lo"]) {
           const p = per[s] ??= { hi: [], lo: [], days: new Set() };
           p[k].push(f[k] - r.actual[k]); p.days.add(r.date);
         }
@@ -931,9 +933,13 @@ function accBadge(src, A) {
   if (!a || !a.rank) {
     const n = a ? a.n : 0;
     const share = shareOf(src);
+    // a forecast that doesn't reach that far (short plan) will never fill in: say so
+    const reach = D.days.slice(0, LEADS.length + 1).reduce((m, d, i) => whole(d.by[src]) ? i : m, 0);
+    if (reach < accLead) return `<span class="acc none" title="${esc(`${src}'s forecast, high and overnight low, only goes ${reach} day${reach === 1 ? "" : "s"} ahead, ` +
+      `so it can't be scored ${accLead} days ahead. For its score pick ${reach > 1 ? `1 to ${reach}` : "1"} in the "days ahead" box.`)}">n/a</span>`;
     return `<span class="acc none" title="${esc(`${src}: not enough history yet (${n} day${n === 1 ? "" : "s"} scored, needs 3).\n` +
       "WeatherDial saves each source's forecasts and checks them against your station every day, so this fills in by itself." +
-      (share ? `\nIn ${shareDayTxt()} it counts as a typical source for now (about ${share}%).` : share === 0 ? `\nIt is not among the best-rated half for ${shareDayTxt()}, so it isn't used there.` : ""))}">${n ? n + "d" : "…"}</span>`;
+      (share ? `\nIn ${shareDayTxt()} it counts as a typical source for now (about ${share}%).` : share === 0 ? `\nIt is not among the best-rated half for ${shareDayTxt()}, so it isn't used there.` : ""))}">too new</span>`;
   }
   const g = a.of > 1 ? 5 - 4 * (a.rank - 1) / (a.of - 1) : 5;
   const lean = Math.abs(a.bias) < 0.75 ? "No consistent lean warm or cold."
@@ -999,12 +1005,12 @@ function scoreboard() {
       const fc = (L === 1 ? r.fc : r.ahead?.[L]) || {}, made = new Date(r.date + "T12:00");
       made.setDate(made.getDate() - L);
       const cut = ymd(made), sc = scoreSet(accuracy(L, V.filter(p => p.date < cut).slice(0, accDays)));
-      if (!sc.W) return;                 // no source had 7 scored days yet
+      if (!sc.W || !whole(r.actual)) return;      // no source had 7 scored days yet, or the night isn't over
       for (const k of ["hi", "lo"]) {
         const have = Object.keys(fc).filter(s => fc[s][k] != null);
-        if (have.length <= BEST_MIN || r.actual[k] == null) continue;
+        if (have.length <= BEST_MIN) continue;
         own.push([ri, Math.abs(wavg(bestHalf(have, L, sc).map(s => [s, fc[s][k]]), L, sc) - r.actual[k])]);
-        for (const s of have) (per[s] ??= []).push([ri, Math.abs(fc[s][k] - r.actual[k])]);
+        for (const s of have) if (whole(fc[s])) (per[s] ??= []).push([ri, Math.abs(fc[s][k] - r.actual[k])]);
       }
     });
     const nDays = a => new Set(a.map(x => x[0])).size, days = nDays(own);
@@ -1070,7 +1076,7 @@ function renderCompare() {
     : `Average of ${d.hi_n} sources, all counting the same: high ${f0(d.hi)}°, low ${f0(d.lo)}°`;
   h += `<tr class="cons"><td title="${esc(W ? WEIGHT_EXPLAIN : "Every source counts the same.")}">${W ? "Best-rated avg ⓘ" : "Average"}</td><td></td>${days.map(d => `<td title="${esc(avgTip(d))}">${f0(d.hi)}/${f0(d.lo)}</td>`).join("")}</tr>`;
   h += `<tr><td style="color:var(--dim)">Spread (highs)</td><td></td>${days.map(d => `<td style="color:var(--dim)" title="Warmest high ${d.hi_max}° minus coldest high ${d.hi_min}°. Bigger = the sources disagree more.">${d.hi_max - d.hi_min}°</td>`).join("")}</tr></table>`;
-  h += `<p style="color:var(--dim);font-size:11px;margin-top:6px">Each cell is <b>high/low</b>. <span class="dev-hi">Red</span> = 4° or more <b>warmer</b> than the average of all sources that day; <span class="dev-lo">blue</span> = 4° or more <b>colder</b>. White = within 4°. Hover over a cell for details.${Y?.best.length ? ` <span class="best">Purple name</span> = closest forecast for yesterday.` : ""}</p>`;
+  h += `<p style="color:var(--dim);font-size:11px;margin-top:6px">Each cell is <b>high/overnight low</b>. <span class="dev-hi">Red</span> = 4° or more <b>warmer</b> than the average of all sources that day; <span class="dev-lo">blue</span> = 4° or more <b>colder</b>. White = within 4°. Hover over a cell for details.${Y?.best.length ? ` <span class="best">Purple name</span> = closest forecast for yesterday.` : ""}</p>`;
   h += `<h4>Right now</h4><table class="cmp"><tr><th>Reading</th><th>Temp</th><th>Wind</th><th>Humidity</th><th>Pressure</th></tr>` +
     D.readings.map(r => `<tr><td>${esc(r.station)}</td><td>${f0(r.temp)}°</td><td>${f0(r.wind)} ${compass(r.dir)}</td><td>${f0(r.rh)}%</td><td>${r.pressure ? (+r.pressure).toFixed(2) : "–"}</td></tr>`).join("") + `</table>`;
   $("t-compare").innerHTML = h;

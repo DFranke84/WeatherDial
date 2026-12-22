@@ -302,8 +302,8 @@ def src_nws(cfg, keys, clock):
         f_afd = ex.submit(get, f"{base}/products/types/AFD/locations/{pt['cwa']}")
         fc, hr, al, st, afd = (f.result() for f in (f_fc, f_hr, f_al, f_st, f_afd))
 
-    # Daily: day period -> high for that date; night period -> low for the NEXT morning (but
-    # "Overnight", which starts after midnight, -> low for the morning of that same date).
+    # Daily: day period -> high for that date; night period -> that date's overnight low (but
+    # "Overnight", which starts after midnight, belongs to the date before).
     days = {}
     periods = []
     for p in fc["properties"]["periods"]:
@@ -319,9 +319,8 @@ def src_nws(cfg, keys, clock):
                      wind=mph_text(p["windSpeed"]))
             d["pop"] = max(pop or 0, d.get("pop") or 0)
         else:
-            nxt = clock.day(start if start.hour < 12 else start + dt.timedelta(days=1))
-            d = days.setdefault(nxt, {"date": nxt})
-            d["lo"] = p["temperature"]
+            eve = clock.day(start - dt.timedelta(days=1) if start.hour < 12 else start)
+            days.setdefault(eve, {"date": eve})["lo"] = p["temperature"]
             today = days.setdefault(clock.day(start), {"date": clock.day(start)})
             today["pop"] = max(pop or 0, today.get("pop") or 0)
     daily = [days[k] for k in sorted(days)]
@@ -484,11 +483,16 @@ def temps_from_obs(obs, clock):
 
 
 # ---------------------------------------------------------------- accuracy (forecast vs actual)
-# forecasts.json: {date: {source: {"1": {hi, lo}, "2": ...}}}  - the last forecast each source made
-#                 1, 2, ... days before that date
-# actuals.json:   {date: {hi, lo, how}}                        - what your station measured
+# A day's low is its OVERNIGHT low everywhere: the coldest from that evening (6 pm) to the next
+# morning (9 am), i.e. how cold it gets after that day's high before it warms up again.
+# forecasts_night.json: {date: {source: {"1": {hi, lo}, "2": ...}}}  - the last forecast each source
+#                       made 1, 2, ... days before that date
+# actuals_night.json:   {date: {hi, lo, how}}  - what your station measured (lo: once the night is over)
+# Up to v1.14 lows ran midnight to midnight, in forecasts.json and actuals.json: move_history()
+# converts those once and leaves them as they were.
 
 VDIR = DATA / "verify"
+FORECASTS, ACTUALS = VDIR / "forecasts_night.json", VDIR / "actuals_night.json"
 _saved_text = {}
 
 
@@ -502,9 +506,126 @@ def save_if_changed(path, obj):
         _saved_text[path] = text
 
 
+def day_shift(date, n):
+    return (dt.date.fromisoformat(date) + dt.timedelta(days=n)).isoformat()
+
+
+def night_hours(date):
+    """The hours of the night after `date`: (6 pm to 11 pm, midnight to 9 am)."""
+    nxt = day_shift(date, 1)
+    return [f"{date}T{h:02d}:00" for h in range(18, 24)], [f"{nxt}T{h:02d}:00" for h in range(10)]
+
+
+GIVES_NIGHT = ("NWS (official)", "AccuWeather", "Weather.com")   # their daily low is already the overnight low
+
+
+def night_lows(fc_daily, fc_hourly, today):
+    """Make every source's daily low the overnight low. Most give a midnight-to-midnight one, so
+    theirs comes from their own hourly forecast; past its end, the next day's low (nearly always
+    that morning's) stands in, or the day's own on the very last day."""
+    for src, days in fc_daily.items():
+        if src in GIVES_NIGHT:
+            continue
+        temps = {h["t"]: h["temp"] for h in fc_hourly.get(src, []) if h.get("temp") is not None}
+        daily = {d["date"]: d.get("lo") for d in days}
+        out = []
+        for d in days:
+            eve, morn = night_hours(d["date"])
+            if all(t in temps for t in morn):        # (this evening's hours drop out as they pass)
+                lo = min(temps[t] for t in eve + morn if t in temps)
+            elif src == "Tomorrow.io":               # its day runs 6 am to 6 am: about the same
+                lo = d.get("lo")
+            else:
+                lo = daily.get(day_shift(d["date"], 1))
+                if lo is None and d["date"] > day_shift(today, 5):   # not for days that get scored
+                    lo = d.get("lo")
+            out.append({**d, "lo": lo})
+        fc_daily[src] = out
+
+
+def measured_nights(rows, clock):
+    """[[epoch, °F]] -> {date: the overnight low after it}, for nights that are over and were
+    watched every hour."""
+    seen = {}
+    for e, f in rows:
+        t = clock.from_epoch(e)
+        if f is None or 10 <= t.hour < 18:
+            continue
+        n = seen.setdefault(clock.day(t if t.hour >= 18 else t - dt.timedelta(days=1)), [f, set()])
+        n[0] = min(n[0], f)
+        n[1].add(t.hour)
+    return {d: round(lo, 1) for d, (lo, hours) in seen.items() if len(hours) == 16}
+
+
+def past_curves(cfg, past_days, leads):
+    """Open-Meteo's archive of past runs: {days ahead: {model: {hour: temp forecast that long before}}}."""
+    d = get(f"https://previous-runs-api.open-meteo.com/v1/forecast?latitude={cfg['lat']}&longitude={cfg['lon']}"
+            f"&hourly={','.join(f'temperature_2m_previous_day{n}' for n in leads)}&models={','.join(OM_MODELS)}"
+            f"&past_days={min(past_days, 92)}&forecast_days=7&temperature_unit=fahrenheit&timezone=auto",
+            timeout=60)["hourly"]
+    return {n: {name: {t: v for t, v in zip(d["time"], d.get(f"temperature_2m_previous_day{n}_{m}") or []) if v is not None}
+                for m, name in OM_MODELS.items()} for n in leads}
+
+
+def curve_night(curves, model, date, lead):
+    """(evening + morning temps) of the night after `date` as that model forecast it `lead` days
+    before `date`, or None. The morning is a day later, so a day further ahead."""
+    eve, morn = night_hours(date)
+    a, b = curves[lead][model], curves[lead + 1][model]
+    return [a[t] for t in eve] + [b[t] for t in morn] if all(t in a for t in eve) and all(t in b for t in morn) else None
+
+
+def move_history(cfg):
+    """Once, after updating from v1.14 or older: turn the saved midnight-to-midnight lows into
+    overnight lows. The global models' come from Open-Meteo's archive of past runs. The NWS's and
+    AccuWeather's were overnight lows filed under the next morning, so they just move back a day.
+    For the rest it's the next day's low, adjusted by how the two differed in the models' forecasts.
+    Your station's past lows are measured again by src_backfill. False = try again next time."""
+    old = load_json(VDIR / "forecasts.json", {})
+    if FORECASTS.exists() or not old:
+        return True
+    try:
+        age = (dt.date.today() - dt.date.fromisoformat(min(old))).days
+        curves = past_curves(cfg, max(2, age + 1), range(1, 7))
+    except Exception:
+        return False
+    new = {}
+    for date, sources in old.items():
+        nxt = day_shift(date, 1)
+        for src, leads in sources.items():
+            for L, v in leads.items():
+                n, lo = int(L), None
+                if src in OM_MODELS.values():
+                    temps = curve_night(curves, src, date, n)
+                    lo = round(min(temps), 1) if temps else None
+                if lo is None:
+                    # made on the same day; 5 days ahead is as far as they're saved
+                    after = ((old.get(nxt, {}).get(src) or {}).get(str(min(5, n + 1))) or {}).get("lo")
+                    lo = v.get("lo") if src == "Tomorrow.io" else after
+                    if lo is not None and src not in ("NWS (official)", "AccuWeather"):
+                        diffs = []
+                        for m in OM_MODELS.values():
+                            temps = curve_night(curves, m, date, n)
+                            if src == "Tomorrow.io":         # 6 am to 6 am
+                                a = [t for k, t in curves[n][m].items() if k[:10] == date and k[11:13] >= "06"]
+                                b = [t for k, t in curves[n + 1][m].items() if k[:10] == nxt and k[11:13] < "06"]
+                                whole = a + b
+                            else:
+                                whole = [t for k, t in curves[n + 1][m].items() if k[:10] == nxt]
+                            if temps and len(whole) == 24:
+                                diffs.append(min(temps) - min(whole))
+                        lo = round(lo + (statistics.mean(diffs) if diffs else 0), 1)
+                new.setdefault(date, {}).setdefault(src, {})[L] = {"hi": v.get("hi"), "lo": lo}
+    # downloads kept by the old version file their lows the old way, and the station's lows are due
+    for fn in (src_nws, src_accuweather, src_weathercom, src_backfill):
+        (CACHE / (fn.__name__ + ".json")).unlink(missing_ok=True)
+    save_if_changed(ACTUALS, {d: {**a, "lo": None} for d, a in load_json(VDIR / "actuals.json", {}).items()})
+    save_if_changed(FORECASTS, new)
+    return True
+
+
 def record_forecasts(fc_daily, today):
-    path = VDIR / "forecasts.json"
-    arc = load_json(path, {})
+    arc = load_json(FORECASTS, {})
     t0 = dt.date.fromisoformat(today)
     for src, days in fc_daily.items():
         for d in days:
@@ -512,18 +633,17 @@ def record_forecasts(fc_daily, today):
             if 1 <= lead <= 5 and (d.get("hi") is not None or d.get("lo") is not None):
                 arc.setdefault(d["date"], {}).setdefault(src, {})[str(lead)] = {"hi": d.get("hi"), "lo": d.get("lo")}
     cutoff = (t0 - dt.timedelta(days=400)).isoformat()
-    save_if_changed(path, {k: v for k, v in arc.items() if k >= cutoff})
+    save_if_changed(FORECASTS, {k: v for k, v in arc.items() if k >= cutoff})
 
 
 RANK = {"Tempest cloud": 3, "WeatherDial log": 1}   # better source of actuals wins
 
 
 def fill_today(fc_daily, today):
-    """Some sources stop giving part of today once it has begun: AccuWeather and the NWS give a
-    day's low as that night's low (moved to the next morning, so this morning's is missing), and
-    after about 6 pm the NWS drops "Today" altogether. Fill today's missing high or low from that
-    source's own forecast made yesterday (saved by record_forecasts); marked with "from_yesterday"."""
-    saved = load_json(VDIR / "forecasts.json", {}).get(today) or {}
+    """After about 6 pm the NWS drops "Today", and with it today's high (a source can also lack
+    today's low). Fill what's missing for today from that source's own forecast made yesterday
+    (saved by record_forecasts); marked with "from_yesterday"."""
+    saved = load_json(FORECASTS, {}).get(today) or {}
     for src, days in fc_daily.items():
         y = (saved.get(src) or {}).get("1")
         if not y:
@@ -540,16 +660,15 @@ def fill_today(fc_daily, today):
 
 
 def record_actuals(new):
-    """new: {date: {hi, lo, how}} for complete past days."""
+    """new: {date: {hi, lo, how}} for complete past days; lo None while its night isn't over."""
     if not new:
         return
-    path = VDIR / "actuals.json"
-    act = load_json(path, {})
+    act = load_json(ACTUALS, {})
     for date, a in new.items():
-        old = act.get(date)
-        if not old or RANK.get(a["how"], 0) >= RANK.get(old.get("how"), 0):
-            act[date] = a
-    save_if_changed(path, act)
+        old = act.get(date) or {}
+        if RANK.get(a["how"], 0) >= RANK.get(old.get("how"), 0):
+            act[date] = {"lo": None, **old, **{k: v for k, v in a.items() if v is not None}}
+    save_if_changed(ACTUALS, act)
 
 
 # ---- beyond the 16-day forecast: normals for each date, and the seasonal outlook's lean
@@ -687,47 +806,54 @@ def past_hourly_forecast(past_src, clock):
 def src_backfill(cfg, keys, clock):
     """Once in a while: fill the accuracy history for the past `accuracy_backfill_days`
     (default 30): the global models' next-day forecasts from Open-Meteo's archive of past
-    runs, and your Tempest's actual daily highs/lows (one call per missing day, max 31 a run)."""
+    runs, and your Tempest's actual highs and overnight lows."""
     days = int(cfg.get("accuracy_backfill_days", 30))
     today = clock.from_epoch(time.time()).date()
     dates = [(today - dt.timedelta(days=i)).isoformat() for i in range(1, days + 1)]
     done = {"models": 0, "actuals": 0}
 
-    path = VDIR / "forecasts.json"
-    arc = load_json(path, {})
-    q = (f"latitude={cfg['lat']}&longitude={cfg['lon']}&hourly=temperature_2m_previous_day1"
-         f"&models={','.join(OM_MODELS)}&past_days={min(days, 92)}&forecast_days=1"
-         "&temperature_unit=fahrenheit&timezone=auto")
-    h = get("https://previous-runs-api.open-meteo.com/v1/forecast?" + q)["hourly"]
-    for m, name in OM_MODELS.items():
-        vals = h.get(f"temperature_2m_previous_day1_{m}") or []
+    arc = load_json(FORECASTS, {})
+    curves = past_curves(cfg, days, (1, 2))
+    for name in OM_MODELS.values():
         per = {}
-        for t, v in zip(h["time"], vals):
-            if v is not None:
-                per.setdefault(t[:10], []).append(v)
+        for t, v in curves[1][name].items():
+            per.setdefault(t[:10], []).append(v)
         for date, vs in per.items():
             if date in dates and len(vs) >= 20 and "1" not in arc.get(date, {}).get(name, {}):
-                arc.setdefault(date, {}).setdefault(name, {})["1"] = {"hi": round(max(vs), 1), "lo": round(min(vs), 1)}
+                night = curve_night(curves, name, date, 1)
+                arc.setdefault(date, {}).setdefault(name, {})["1"] = {
+                    "hi": round(max(vs), 1), "lo": round(min(night), 1) if night else None}
                 done["models"] += 1
-    save_if_changed(path, arc)
+    save_if_changed(FORECASTS, arc)
 
     tok = keys.get("tempest_token")
     if tok and "Your Tempest" not in switched_off(cfg):
-        have = load_json(VDIR / "actuals.json", {})
-        missing = [d for d in dates if (have.get(d) or {}).get("how") != "Tempest cloud"][:31]
+        have = load_json(ACTUALS, {})
+        now = clock.from_epoch(time.time())
+        over = clock.day(now - dt.timedelta(days=1 if now.hour >= 10 else 2))    # the last finished night
+        need = lambda d: (have.get(d) or {}).get("how") != "Tempest cloud" or have[d].get("lo") is None
+        missing = sorted((d for d in {*dates, *have} if d <= over and need(d)), reverse=True)[:100]
         if missing:
             st = get("https://swd.weatherflow.com/swd/rest/stations?token=" + urllib.parse.quote(tok))
             station = next((s for s in st["stations"] if s["station_id"] == cfg.get("tempest_station_id")),
                            st["stations"][0])
             device = next((dv["device_id"] for dv in station.get("devices", []) if dv.get("device_type") == "ST"), None)
             new = {}
-            for date in missing if device else []:
-                start = int((dt.datetime.fromisoformat(date).replace(tzinfo=UTC) - clock.off).timestamp())
-                o = get(f"https://swd.weatherflow.com/swd/rest/observations/device/{device}"
-                        f"?time_start={start}&time_end={start + 86399}&token={urllib.parse.quote(tok)}")
-                t = temps_from_obs(o.get("obs") or [], clock).get(date)
-                if t and t["n"] >= 1000:   # most of the day's minutes present
-                    new[date] = {"hi": t["hi"], "lo": t["lo"], "how": "Tempest cloud"}
+            epoch = lambda d: int((dt.datetime.fromisoformat(d).replace(tzinfo=UTC) - clock.off).timestamp())
+            while missing and device:       # up to 4 days a call, to 10 am after the last one
+                group = [d for d in missing if d > day_shift(missing[0], -4)]
+                missing = missing[len(group):]
+                o = get(f"https://swd.weatherflow.com/swd/rest/observations/device/{device}?time_start={epoch(group[-1])}"
+                        f"&time_end={epoch(group[0]) + 34 * 3600 - 1}&token={urllib.parse.quote(tok)}")
+                obs = o.get("obs") or []
+                days_t = temps_from_obs(obs, clock)
+                nights = measured_nights([[ob[0], ob[7] * 9 / 5 + 32] for ob in obs if len(ob) > 7 and ob[7] is not None], clock)
+                for date in group:
+                    t = days_t.get(date)
+                    if t and t["first"] <= "00:30" and t["last"] >= "23:00" and date in nights:
+                        # these readings are 5 minutes apart: keep a high already known to the minute
+                        hi = max(t["hi"], (have.get(date) or {}).get("hi") or t["hi"])
+                        new[date] = {"hi": hi, "lo": nights[date], "how": "Tempest cloud"}
             record_actuals(new)
             done["actuals"] = len(new)
     return {"daily": [], "hourly": [], "backfill": done}
@@ -736,8 +862,8 @@ def src_backfill(cfg, keys, clock):
 def verify_table(today, keep=365, off=()):
     """Day-by-day list for the panel: actual high/low + each source's next-day forecast. Sources
     switched off are left out (their saved history is kept for when they come back)."""
-    arc = load_json(VDIR / "forecasts.json", {})
-    act = load_json(VDIR / "actuals.json", {})
+    arc = load_json(FORECASTS, {})
+    act = load_json(ACTUALS, {})
     rows = []
     for date in sorted(act, reverse=True)[:keep]:
         if date >= today:
@@ -885,7 +1011,8 @@ def src_weathercom(cfg, keys, clock):
         pops = [p for p in (part("precipChance", 2 * i), part("precipChance", 2 * i + 1)) if p is not None]
         text = day_txt or night_txt
         daily.append({"date": when[:10],
-                      "hi": d["calendarDayTemperatureMax"][i], "lo": d["calendarDayTemperatureMin"][i],
+                      "hi": d["calendarDayTemperatureMax"][i],
+                      "lo": d["temperatureMin"][i],      # the following night's (calendarDay... is midnight to midnight)
                       "pop": max(pops) if pops else None, "precip": d["qpf"][i],
                       "snow": d["qpfSnow"][i], "text": text, "icon": text_icon(text),
                       "narrative": d["narrative"][i]})
@@ -959,16 +1086,13 @@ def src_accuweather(cfg, keys, clock):
         hh = []
     save_json(memo_file, memo)
 
-    # AccuWeather's "low" for a day is the following night's low; move it to the next
-    # calendar day so it matches the other sources (each day's low = that morning's low).
-    days = dd["DailyForecasts"]
     daily = []
-    for i, x in enumerate(days):
+    for x in dd["DailyForecasts"]:
         dy, nt = x.get("Day", {}), x.get("Night", {})
         pops = [p for p in (dy.get("PrecipitationProbability"), nt.get("PrecipitationProbability")) if p is not None]
         text = dy.get("IconPhrase") or nt.get("IconPhrase")
         daily.append({"date": x["Date"][:10], "hi": x["Temperature"]["Maximum"]["Value"],
-                      "lo": days[i - 1]["Temperature"]["Minimum"]["Value"] if i else None,
+                      "lo": x["Temperature"]["Minimum"]["Value"],      # the following night's low
                       "pop": max(pops) if pops else None,
                       "precip": round(((dy.get("TotalLiquid") or {}).get("Value") or 0) +
                                       ((nt.get("TotalLiquid") or {}).get("Value") or 0), 2),
@@ -1475,7 +1599,7 @@ def track_wind(now, today, now_local, history=None):
             # for the accuracy scores (used when there's no Tempest cloud history).
             if (day.get("t_hi") is not None and day.get("since", "99") <= "00:30"
                     and day.get("last", "") >= "23:30" and day.get("gap", 999) <= 60 and not day.get("model")):
-                record_actuals({day["date"]: {"hi": day["t_hi"], "lo": day["t_lo"], "how": "WeatherDial log"}})
+                record_actuals({day["date"]: {"hi": day["t_hi"], "how": "WeatherDial log"}})
         day = {"date": today, "since": now_local.strftime("%H:%M"), "wind": None, "gust": None}
     hhmm = now_local.strftime("%H:%M")
     for k in ("wind", "gust"):
@@ -1577,8 +1701,10 @@ def fetch(force=False):
     name, om, st = run(SOURCES[1], None)
     results[name], status[name] = om, st
     clock = Clock((om or {}).get("extra", {}).get("utc_offset", -7 * 3600))
+    history_ok = move_history(cfg)
     with ThreadPoolExecutor(8) as ex:
-        for name, data, st in ex.map(lambda e: run(e, clock), [s for i, s in enumerate(SOURCES) if i != 1]):
+        for name, data, st in ex.map(lambda e: run(e, clock), [s for i, s in enumerate(SOURCES)
+                                                               if i != 1 and (history_ok or s[1] != src_backfill)]):
             results[name], status[name] = data, st
 
     # Flatten: every forecast source by display name (models become 5 sources).
@@ -1667,10 +1793,18 @@ def fetch(force=False):
     gauges["f_hist"] = past_hourly_forecast(results.get("Past forecasts") or {}, clock)
 
     # Accuracy: remember every source's forecasts; record finished days' actual high/low.
-    record_forecasts(fc_daily, today)
-    record_actuals({d: {"hi": t["hi"], "lo": t["lo"], "how": "Tempest cloud"}
-                    for d, t in (tem.get("extra", {}).get("temps") or {}).items()
-                    if d < today and t["first"] <= "00:30" and t["last"] >= "23:00"})
+    night_lows(fc_daily, fc_hourly, today)
+    if history_ok:
+        record_forecasts(fc_daily, today)
+        nights = measured_nights(tem.get("extra", {}).get("t_hist") or [], clock)
+        record_actuals({d: {"hi": t["hi"], "lo": nights.get(d), "how": "Tempest cloud"}
+                        for d, t in (tem.get("extra", {}).get("temps") or {}).items()
+                        if d < today and t["first"] <= "00:30" and t["last"] >= "23:00"})
+        # no Tempest cloud: days watched by WeatherDial itself get their low from its own log
+        act = load_json(ACTUALS, {})
+        record_actuals({d: {"lo": lo, "how": "WeatherDial log"} for d, lo in measured_nights(
+                            [r[:2] for r in load_json(DATA / "hist_log.json", [])], clock).items()
+                        if (act.get(d) or {}).get("how") == "WeatherDial log"})
 
     # Optional AccuWeather extras: shown only when available (and MinuteCast only while fresh).
     mc = (results.get("AccuWeather MinuteCast") or {}).get("minutecast")

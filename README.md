@@ -17,7 +17,7 @@ forecasters' discussion). Elsewhere everything else still works.
   rain today, UV and solar, sunrise and sunset, moon, air quality and lightning.
   - Under the temperature: the **change over the last hour** (▲ red = warming, ▼ blue =
     cooling) and the feels-like temperature.
-  - **Forecast** high / low for today (the average of the best-rated sources) and **So far**: the
+  - **Forecast** high for today and low for tonight (the average of the best-rated sources) and **So far**: the
     actual high / low your station has measured since midnight, with the times they
     happened. Hover for the exact readings.
   - The Pressure box also shows the **change over the last hour** (e.g. +0.012/hr); hover
@@ -311,12 +311,13 @@ Underground. Weather Display can do that upload for you.
 ## How the numbers are worked out
 
 - **Daily high and low** = the average of the best-rated half of the sources that forecast
-  that day (see *Best-rated sources* below), unless you switch that off. Every
-  source's low is the *calendar-day* low (that morning). AccuWeather and the NWS give the
-  following night's low instead, so their lows are moved to the next day to line up. That
-  leaves them without a low for today (and the NWS drops today altogether after about 6 pm),
-  so today's missing high or low is filled from that source's forecast made yesterday (marked
-  in the tooltips and with * in a day's details).
+  that day (see *Best-rated sources* below), unless you switch that off. The
+  low is the **overnight low**: how cold it gets after that day's high before it warms up again
+  (6 pm to 9 am), so tonight's low belongs to today. The NWS, AccuWeather and Weather.com give it
+  that way; for the others it's worked out from their hourly forecast. Past the end of a source's
+  hourly forecast its next day's midnight-to-midnight low stands in. After about 6 pm the NWS
+  drops today's high, so it's filled from its forecast made yesterday (marked in the tooltips and
+  with * in a day's details).
 - **Agreement dot** (16-Day): green when all sources' highs and lows are within 5°, yellow
   within 10°, red when they're further apart. A red dot means the forecast is uncertain.
 - **Thin marks on a 16-Day bar:** the coldest low and the warmest high that any source
@@ -341,12 +342,16 @@ Underground. Weather Display can do that upload for you.
 
 - Every few minutes WeatherDial saves each source's forecast for the next 5 days. The one a
   source made **the day before** a date is its *next-day forecast* for that date.
-- After each day ends, it records the **actual** high and low your station measured: from the
+- Once a day and its night are over (9 am the next morning), it records the **actual** high and
+  overnight low your station measured: from the
   Tempest cloud history if you have the token (complete, minute by minute), otherwise from
   WeatherDial's own readings, but only if it ran all day with no gap over an hour.
 - The badge is the average miss over the period you pick: **±3.3°** means that source's
   next-day high and low were 3.3° off on average. Lower is better. The colour shows its rank
   among the sources over that period: green is the most accurate, red the least.
+- Only days with both a high and an overnight low are scored. **n/a** means the source's forecast
+  doesn't go that many days ahead (some free plans are short), **too new** that it has fewer than
+  3 scored days.
 - **Hover a badge** for details: the miss on highs and lows separately, whether that source
   tends to run warm or cold at your place, and its rank. Hover **Accuracy ⓘ** for an
   explanation.
