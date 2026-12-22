@@ -26,7 +26,7 @@ forecasters' discussion). Elsewhere everything else still works.
   top (red for warnings, amber for advisories). Click it to read the full alert and what to do.
   - **Windows notification** when a *new* alert is issued (bottom-right corner; it never takes
     focus, so it's safe while gaming). Click it to bring the panel in front for 20 seconds with
-    the alert open. The same alert never notifies twice, even after a restart. Choose which
+    the alert open. The same alert never notifies twice, even after a restart, unless its end time or severity changes. Choose which
     alerts notify you with `alert_notify` (default: moderate and up).
   - **Lightning nearby** (Tempest): a notification when your station detects lightning within
     `lightning_notify_miles` (default 10 mi) in the last 15 minutes, e.g. "⚡ Lightning 6 mi
@@ -44,7 +44,9 @@ forecasters' discussion). Elsewhere everything else still works.
   starting from your station's actual reading), a shaded band for the range of all sources, feels-like (dotted),
   chance of rain or snow (blue bars for rain, white for snow), wind, night shading and the
   freezing line. A blue **now** line (with a dot on the temperature line) marks the current
-  moment.
+  moment. Under the chart, a list describes each hour in words (sky, feels-like, chance of
+  rain or snow, wind and humidity, plus UV and air quality when they matter); it fills the
+  rest of the panel and scrolls. The chart grows with the panel too.
 - **16-Day:** the average of the best-rated sources for each day (see below), with a coloured dot for how well they
   agree. Hover a day's bar for what the bar, its colours and the end ticks mean.
   With a Visual Crossing key: a blue **ICE** tag on days where freezing rain or ice is
@@ -55,7 +57,9 @@ forecasters' discussion). Elsewhere everything else still works.
   chance of rain or snow (or the snow amount) and a colour strip; past days show what your
   station measured, with how far the day-before forecast was off. A red ▲ marks the month's
   warmest high and a blue ▼ its coldest low. ‹ › change month; hover a day for more; click a
-  forecast day to open it on the 16-Day tab.
+  forecast day to open it on the 16-Day tab. The whole month always shows; make the panel
+  taller and the calendar goes on into the next month with as many weeks as fit
+  (double-click the bottom edge to fit just the month).
   Past the 16-day forecast the calendar goes on with **normals**: the typical high and low
   for each date at your spot (1991–2020 averages of Open-Meteo's historical archive; faded,
   dashed days). **↗ warmer / ↘ colder** marks the weeks the seasonal outlook (Open-Meteo's
@@ -64,6 +68,9 @@ forecasters' discussion). Elsewhere everything else still works.
   so these are shown as "what's typical" and "which way it leans", not as a forecast.
 - **Compare:** every source's highs and lows side by side, plus the current readings from
   your station, the nearest airport and the model.
+- **Most accurate source** (top of Compare): the best source overall and for forecasts made
+  1 to 5 days ahead, next to WeatherDial's own score on the same days. Hover a row for the
+  full ranking.
 - **Accuracy** (Compare and Sources): a badge per source showing how close its forecasts
   have come to what your own station measured, over a period you choose (default 30 days),
   for forecasts made 1 to 5 days ahead (you pick). See *How accuracy is scored* below.
@@ -91,7 +98,8 @@ forecasters' discussion). Elsewhere everything else still works.
     or cooling trends. Needs the Tempest token for the full 3 days at once; otherwise it fills
     in from WeatherDial's own readings while it runs.
   - **ⓘ How to read** opens a short guide for the style shown, including what rising and
-    falling pressure usually mean. The gauges grow with the panel when you make it bigger.
+    falling pressure usually mean. The gauges and graphs
+    grow with the panel when you make it bigger.
 - **Health** *(AccuWeather indices, optional)*: today and the next 4 days for health
   (arthritis, sinus, migraine, asthma, COPD, cold, flu, dry skin, pollen, mold, dust) and for
   outdoors and home (hiking, hunting, fishing, skiing, snow days, driving, lawn mowing,
@@ -356,6 +364,10 @@ Underground. Weather Display can do that upload for you.
   and Tempest's forecast don't publish past forecasts, so they start scoring from the day
   WeatherDial first saves them. Until a source has 3 days, its badge shows how many it has
   so far.
+- **WeatherDial's own score** (the scoreboard on Compare) is a replay: for each past day, the
+  method below is run on the forecasts saved for that day, with the sources rated only on days
+  that were already over when those forecasts were made. A source is listed once it has 7 days
+  and at least 70% of the replayed days.
 - The history is kept in `data/verify/` (about a year).
 
 **Best-rated sources** (on by default; switch: *Use the best-rated sources* on the Compare

@@ -29,9 +29,20 @@ UTC = dt.timezone.utc
 
 # ---------------------------------------------------------------- helpers
 
+def when_free(fn):
+    """Run fn, trying again for up to about a second while Windows says the file is in use: a file
+    can't be replaced in the instant another part of the app is reading it (or the other way round)."""
+    for _ in range(20):
+        try:
+            return fn()
+        except PermissionError:
+            time.sleep(0.05)
+    return fn()
+
+
 def load_json(path, default=None):
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(when_free(lambda: Path(path).read_text(encoding="utf-8")))
     except (FileNotFoundError, ValueError):
         return default
 
@@ -41,7 +52,7 @@ def save_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(obj, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    when_free(lambda: tmp.replace(path))
 
 
 def get(url, timeout=25, headers=None):
@@ -291,13 +302,14 @@ def src_nws(cfg, keys, clock):
         f_afd = ex.submit(get, f"{base}/products/types/AFD/locations/{pt['cwa']}")
         fc, hr, al, st, afd = (f.result() for f in (f_fc, f_hr, f_al, f_st, f_afd))
 
-    # Daily: day period -> high for that date; night period -> low for the NEXT morning.
+    # Daily: day period -> high for that date; night period -> low for the NEXT morning (but
+    # "Overnight", which starts after midnight, -> low for the morning of that same date).
     days = {}
     periods = []
     for p in fc["properties"]["periods"]:
         start = clock.from_iso(p["startTime"])
         pop = (p.get("probabilityOfPrecipitation") or {}).get("value")
-        periods.append({"name": p["name"], "day": p["isDaytime"], "temp": p["temperature"],
+        periods.append({"name": p["name"], "date": clock.day(start), "day": p["isDaytime"], "temp": p["temperature"],
                         "pop": pop, "wind": p["windSpeed"] + " " + p["windDirection"],
                         "text": p["shortForecast"], "detail": p["detailedForecast"],
                         "icon": text_icon(p["shortForecast"])})
@@ -307,7 +319,7 @@ def src_nws(cfg, keys, clock):
                      wind=mph_text(p["windSpeed"]))
             d["pop"] = max(pop or 0, d.get("pop") or 0)
         else:
-            nxt = clock.day(start + dt.timedelta(days=1))
+            nxt = clock.day(start if start.hour < 12 else start + dt.timedelta(days=1))
             d = days.setdefault(nxt, {"date": nxt})
             d["lo"] = p["temperature"]
             today = days.setdefault(clock.day(start), {"date": clock.day(start)})
@@ -486,7 +498,7 @@ def save_if_changed(path, obj):
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
+        when_free(lambda: tmp.replace(path))
         _saved_text[path] = text
 
 
@@ -1264,7 +1276,7 @@ def set_source(name, on):
     cfg["sources_off"] = off if on else off + [name]
     tmp = path.with_suffix(".tmp")
     tmp.write_text(config_text(cfg), encoding="utf-8")
-    tmp.replace(path)
+    when_free(lambda: tmp.replace(path))
     if on:      # forget the last failure, so it's tried right away
         entry = "models" if name in OM_MODELS.values() else name      # the five models are one download
         fn = next(f for n, f, *_ in SOURCES if n == entry)
@@ -1273,6 +1285,14 @@ def set_source(name, on):
 
 
 # ---------------------------------------------------------------- combine
+
+def alert_ended(a):
+    """True once an alert's end time has passed (the NWS list is only re-read every few minutes)."""
+    try:
+        return bool(a.get("ends")) and dt.datetime.fromisoformat(a["ends"]).timestamp() <= time.time()
+    except ValueError:
+        return False
+
 
 def moon(day):
     """Moon phase 0..1 (0 new, .5 full) and its name."""
@@ -1680,7 +1700,7 @@ def fetch(force=False):
                      "elevation_ft": r0((om.get("extra", {}).get("elevation_m") or 0) * 3.281)},
         "now": readings[0] if readings else None,
         "readings": readings,
-        "alerts": nws.get("alerts", []),
+        "alerts": [a for a in nws.get("alerts", []) if not alert_ended(a)],
         "hourly": hourly,
         "days": day_rows,
         "normals": (normals or {}).get("days"),

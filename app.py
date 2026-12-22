@@ -119,7 +119,7 @@ class Handler(SimpleHTTPRequestHandler):
                 refresh(force=True)
             elif not LATEST.exists():
                 refresh()
-            body = LATEST.read_bytes() if LATEST.exists() else b"{}"
+            body = weather.when_free(LATEST.read_bytes) if LATEST.exists() else b"{}"
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -418,13 +418,17 @@ LEVELS = {"severe": {"Extreme", "Severe"}, "moderate": {"Extreme", "Severe", "Mo
 
 
 def alerts_to_notify(alerts, seen, level):
-    """The alerts that should pop up a notification now: not notified before and at or above
-    the chosen level. Returns (to_notify, seen updated with them, expired ones dropped)."""
+    """The alerts that should pop up a notification now: not ended, not notified before and at or
+    above the chosen level. Known by name, severity and end time, not by id: the NWS gives an alert
+    a new id each time it updates the wording. A new end time or severity does notify again.
+    Returns (to_notify, seen updated with them, expired ones dropped)."""
     now = time.time()
     keep = {k: v for k, v in seen.items() if v > now}       # forget alerts that have ended
     out = []
     for a in alerts:
-        key = a.get("id") or f"{a['event']}|{a.get('ends')}"
+        if weather.alert_ended(a):
+            continue
+        key = f"{a['event']}|{a.get('severity')}|{a.get('ends')}"
         try:
             ends = weather.dt.datetime.fromisoformat(a["ends"]).timestamp() if a.get("ends") else now + 86400
         except ValueError:

@@ -93,13 +93,20 @@
   #menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
   .tab.on { display: block; }
   .tab::-webkit-scrollbar { width: 6px; } .tab::-webkit-scrollbar-thumb { background: var(--edge); border-radius: 3px; }
+  #t-hourly.on { display: flex; flex-direction: column; }      /* the chart, then the written list in whatever height is left */
+  #t-hourly > * { flex: none; }
+  #t-hourly .hlist { flex: 1 1 0; min-height: 0; overflow-y: auto; margin-top: 4px; font-size: 12px; }
+  .hlist::-webkit-scrollbar { width: 6px; } .hlist::-webkit-scrollbar-thumb { background: var(--edge); border-radius: 3px; }
+  .hlist .hd { position: sticky; top: 0; padding: 3px 2px; background: var(--cell); color: var(--dim); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; z-index: 1; }
+  .hlist .hr { display: grid; grid-template-columns: 44px 20px 34px 1fr; gap: 6px; align-items: start; padding: 3px 2px; border-top: 1px solid var(--hair); line-height: 18px; }
+  .hlist .hr > :first-child { color: var(--dim); } .hlist .hr svg { display: block; }
   .seg { display: inline-flex; border: 1px solid var(--edge); border-radius: 5px; overflow: hidden; margin-bottom: 6px; }
   .seg span { padding: 1px 9px; cursor: pointer; color: var(--dim); }
   .seg span.on { background: var(--sel); color: var(--text); }
   .legend { color: var(--dim); font-size: 11px; margin-left: 8px; }
   .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin: 0 3px 0 8px; }
 
-  svg text { fill: var(--dim); font-size: 10px; }
+  svg text { fill: var(--dim); font-size: 10px; } #hsvg text { font-size: var(--fs, 10px); }
   #tip { position: fixed; pointer-events: none; background: var(--tipbg); border: 1px solid var(--edge); border-radius: 6px;
          padding: 5px 8px; font-size: 12px; display: none; backdrop-filter: blur(4px); z-index: 9; }
   /* hover help drawn inside the panel (Windows' own tooltips are separate windows that other
@@ -125,7 +132,9 @@
   .cal .c { position: relative; min-height: 62px; padding: 2px 4px 6px; border-radius: 5px; background: var(--hover2);
             font-size: 11px; overflow: hidden; cursor: help; }
   .cal .c.fc { cursor: pointer; } .cal .c.fc:hover { background: var(--sel); }
-  .cal .c.out { opacity: .4; }
+  .cal .c.out, .cal:not(.more) .c.aft { opacity: .4; }   /* the days around the month; the ones after it are clear once whole weeks follow */
+  .cal:not(.more) .aft .lean { display: none; }
+  .cal .dn .mo { color: var(--accent); }
   .cal .c.none { background: transparent; border: 1px dashed var(--line); cursor: default; }
   .cal .c.today { box-shadow: inset 0 0 0 1.5px var(--accent); }
   .cal .dn { color: var(--dim); font-weight: 600; }
@@ -165,6 +174,8 @@
   table.cmp th { color: var(--dim); font-weight: 400; text-align: center; padding: 2px; }
   table.cmp th:first-child, table.cmp td:first-child { text-align: left; white-space: nowrap; }
   table.cmp td { text-align: center; padding: 3px 2px; border-top: 1px solid var(--hair); }
+  .boardtop { margin: 2px 0 4px; font-size: 12px; }
+  table.board tr { cursor: help; }
   #t-compare .best { color: var(--best); font-weight: 600; }
   table.cmp tr.cons td { border-top: 1px solid var(--edge); font-weight: 600; }
   .dev-hi { color: var(--devhi); } .dev-lo { color: var(--devlo); }
@@ -483,56 +494,83 @@ function renderHealth() {
   $("t-health").innerHTML = h;
 }
 
-function renderHourly(force) {
+// The hours in words, under the chart: sky, feels-like, rain or snow, wind, humidity and, when they matter,
+// the sun's strength and poor air.
+function hourText(h) {
+  const sky = (h.text || "").toLowerCase().replace(/^./, c => c.toUpperCase()), out = [];
+  const feels = h.feels != null && Math.abs(Math.round(h.feels) - Math.round(h.temp)) >= 2 ? `feels like ${f0(h.feels)}°` : "";
+  out.push([sky, feels].filter(Boolean).join(", "));
+  const kind = h.icon === "snow" ? "snow" : h.icon === "sleet" ? "sleet or freezing rain" : ["rain", "drizzle", "storm"].includes(h.icon) ? "rain" : h.temp <= 32 ? "snow" : "rain";
+  const amount = kind === "snow" && h.snow >= 0.05 ? `, about ${h.snow.toFixed(1)}"` : kind !== "snow" && h.precip >= 0.01 ? `, about ${h.precip.toFixed(2)}"` : "";
+  if (h.pop != null) out.push(h.pop ? `${f0(h.pop)}% chance of ${kind}${amount}` : "No rain or snow expected");
+  if (h.wind != null) out.push(Math.round(h.wind) < 1 ? "Calm" : `Wind ${f0(h.wind)} mph` + (h.gust >= h.wind + 5 ? `, gusts to ${f0(h.gust)}` : ""));
+  if (h.rh != null) out.push(`Humidity ${f0(h.rh)}%`);
+  if (h.uv >= 3) out.push(`UV ${f0(h.uv)}`);
+  if (h.aqi > 50) out.push(`Air quality ${h.aqi}, ${aqiInfo(h.aqi)[0].toLowerCase()}`);
+  return out.filter(Boolean).map(x => x + ".").join(" ");
+}
+const hourList = H => H.map((h, i) => {
+  const day = h.t.slice(0, 10), head = !i || day !== H[i - 1].t.slice(0, 10)
+    ? `<div class="hd">${i ? "" : "Today, "}${new Date(day + "T12:00").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}</div>` : "";
+  return `${head}<div class="hr"><span>${+h.t.slice(11, 13) % 12 || 12} ${h.t.slice(11, 13) < "12" ? "AM" : "PM"}</span>${icon(h.icon, 18, !h.day)}<b>${f0(h.temp)}°</b><span>${esc(hourText(h))}</span></div>`;
+}).join("");
+
+// The chart takes a bit over half of the tab's height (never less than its normal size) and the written
+// list the rest; with the height and width to spare, the lettering, icons and lines grow too (k).
+function renderHourly(force, small = false) {      // small = true: the chart at its normal size
   if (!force && $("tip").style.display === "block") return;   // don't redraw under your mouse
-  const H = D.hourly.slice(0, hourSpan), W = innerW(), top = 30, ch = 120, pb = 40, bot = top + ch + pb + 34;
+  const H = D.hourly.slice(0, hourSpan), W = innerW();
+  const bot = small ? 224 : Math.max(224, Math.round(tabH * .55 - 30)), k = Math.max(1, Math.min(1.5, 1 + (bot / 224 - 1) * .5, W / 500));
+  const left = 30 * k, iw = W - 44 * k, top = 30 * k, ch = (bot - 64 * k) * .75, pb = (bot - 64 * k) * .25;
   const temps = H.flatMap(h => [h.temp, ...Object.values(h.by || {})]).filter(v => v != null);
   const tmin = Math.floor(Math.min(...temps) - 2), tmax = Math.ceil(Math.max(...temps) + 2);
-  const x = i => 30 + i * (W - 44) / (H.length - 1), y = t => top + ch - (t - tmin) / (tmax - tmin) * ch;
-  // label spacing: as many hours as fit (about 26 px per label)
-  const step = [1, 2, 3, 6, 12, 24].find(s => s * (W - 44) / H.length >= 26) || 24;
+  const x = i => left + i * iw / (H.length - 1), y = t => top + ch - (t - tmin) / (tmax - tmin) * ch;
+  // label spacing: as many hours as fit (about 26 px per label, more when the lettering is bigger)
+  const step = [1, 2, 3, 6, 12, 24].find(s => s * iw / H.length >= 26 * k) || 24;
   let s = "";
   // grid + day boundaries
-  for (let t = Math.ceil(tmin / 5) * 5; t <= tmax; t += 5) s += `<line x1="30" x2="${W - 14}" y1="${y(t)}" y2="${y(t)}" style="stroke:var(--cgrid)"/><text x="0" y="${y(t) + 3}">${t}</text>`;
-  if (tmin < 32 && tmax > 32) s += `<line x1="30" x2="${W - 14}" y1="${y(32)}" y2="${y(32)}" style="stroke:var(--cfreeze)" stroke-dasharray="3 3"/><text x="${W - 40}" y="${y(32) - 3}" style="fill:var(--cfreeze)">freezing</text>`;
-  H.forEach((h, i) => { if (h.t.endsWith("T00:00") && i) s += `<line x1="${x(i)}" x2="${x(i)}" y1="${top - 8}" y2="${bot - 18}" style="stroke:var(--cday)"/><text x="${x(i) + 3}" y="${top - 2}" style="fill:var(--cdaytxt)">${dayName(h.t.slice(0, 10))}</text>`; });
+  for (let t = Math.ceil(tmin / 5) * 5; t <= tmax; t += 5) s += `<line x1="${left}" x2="${W - 14 * k}" y1="${y(t)}" y2="${y(t)}" style="stroke:var(--cgrid)"/><text x="0" y="${y(t) + 3 * k}">${t}</text>`;
+  if (tmin < 32 && tmax > 32) s += `<line x1="${left}" x2="${W - 14 * k}" y1="${y(32)}" y2="${y(32)}" style="stroke:var(--cfreeze)" stroke-dasharray="3 3"/><text x="${W - 14 * k}" text-anchor="end" y="${y(32) - 3}" style="fill:var(--cfreeze)">freezing</text>`;
+  H.forEach((h, i) => { if (h.t.endsWith("T00:00") && i) s += `<line x1="${x(i)}" x2="${x(i)}" y1="${top - 8 * k}" y2="${bot - 18 * k}" style="stroke:var(--cday)"/><text x="${x(i) + 3}" y="${top - 2}" style="fill:var(--cdaytxt)">${dayName(h.t.slice(0, 10))}</text>`; });
   // night shading
-  H.forEach((h, i) => { if (!h.day) s += `<rect x="${x(i) - (W - 44) / (H.length - 1) / 2}" y="${top - 8}" width="${(W - 44) / (H.length - 1)}" height="${ch + 8}" style="fill:var(--cnight)"/>`; });
+  H.forEach((h, i) => { if (!h.day) s += `<rect x="${x(i) - iw / (H.length - 1) / 2}" y="${top - 8 * k}" width="${iw / (H.length - 1)}" height="${ch + 8 * k}" style="fill:var(--cnight)"/>`; });
   // model spread band
   const lo = H.map(h => Math.min(...Object.values(h.by || {}).filter(v => v != null), h.temp));
   const hi = H.map(h => Math.max(...Object.values(h.by || {}).filter(v => v != null), h.temp));
   s += `<path d="M${H.map((_, i) => `${x(i)} ${y(hi[i])}`).join("L")}L${H.map((_, i) => `${x(H.length - 1 - i)} ${y(lo[H.length - 1 - i])}`).join("L")}Z" style="fill:var(--cband)"/>`;
   // feels-like + temp lines
-  s += `<path d="M${H.map((h, i) => `${x(i)} ${y(h.feels ?? h.temp)}`).join("L")}" fill="none" style="stroke:var(--cfeels)" stroke-width="1" stroke-dasharray="2 3"/>`;
-  s += `<path d="M${H.map((h, i) => `${x(i)} ${y(h.temp)}`).join("L")}" fill="none" style="stroke:var(--ctemp)" stroke-width="2.2"/>`;
+  s += `<path d="M${H.map((h, i) => `${x(i)} ${y(h.feels ?? h.temp)}`).join("L")}" fill="none" style="stroke:var(--cfeels)" stroke-width="${k > 1.1 ? 1.5 : 1}" stroke-dasharray="2 3"/>`;
+  s += `<path d="M${H.map((h, i) => `${x(i)} ${y(h.temp)}`).join("L")}" fill="none" style="stroke:var(--ctemp)" stroke-width="${2.2 * k}"/>`;
   // precip chance bars + amount
-  const pTop = top + ch + 6;
-  H.forEach((h, i) => { const p = h.pop || 0, bw = Math.max(2, (W - 44) / H.length - 1);
+  const pTop = top + ch + 6 * k;
+  H.forEach((h, i) => { const p = h.pop || 0, bw = Math.max(2, iw / H.length - 1);
     s += `<rect x="${x(i) - bw / 2}" y="${pTop + pb - p / 100 * pb}" width="${bw}" height="${p / 100 * pb}" style="fill:var(${h.icon === "snow" ? "--csnowbar" : "--crainbar"})"/>`; });
-  s += `<text x="0" y="${pTop + 8}">%</text>`;
+  s += `<text x="0" y="${pTop + 8 * k}">%</text>`;
   // icons, temps and hour labels
   H.forEach((h, i) => { if (i % step) return;
-    s += `<g transform="translate(${x(i) - 9} ${y(h.temp) - 26})">${icon(h.icon, 18, !h.day)}</g>`;
-    s += `<text x="${x(i)}" y="${bot - 20}" text-anchor="middle">${hourLabel(h.t)}</text>`;
-    s += `<text x="${x(i)}" y="${bot - 6}" text-anchor="middle" style="fill:var(--cwind)">${f0(h.wind)}</text>`; });
-  s += `<text x="0" y="${bot - 6}" style="fill:var(--cwind)">mph</text>`;
+    s += `<g transform="translate(${x(i) - 9 * k} ${y(h.temp) - 26 * k})">${icon(h.icon, 18 * k, !h.day)}</g>`;
+    s += `<text x="${x(i)}" y="${bot - 20 * k}" text-anchor="middle">${hourLabel(h.t)}</text>`;
+    s += `<text x="${x(i)}" y="${bot - 6 * k}" text-anchor="middle" style="fill:var(--cwind)">${f0(h.wind)}</text>`; });
+  s += `<text x="0" y="${bot - 6 * k}" style="fill:var(--cwind)">mph</text>`;
   // "Now" marker: where the current time falls between the first hours of the chart.
   const frac = (Date.now() - new Date(H[0].t)) / 3600000;
   if (frac >= 0 && frac <= H.length - 1) {
-    const xn = x(0) + frac * (W - 44) / (H.length - 1), i0 = Math.floor(frac), f = frac - i0;
+    const xn = x(0) + frac * iw / (H.length - 1), i0 = Math.floor(frac), f = frac - i0;
     const tn = H[i0].temp + ((H[i0 + 1]?.temp ?? H[i0].temp) - H[i0].temp) * f;
-    s += `<line x1="${xn}" x2="${xn}" y1="${top - 8}" y2="${bot - 18}" style="stroke:var(--accent)" stroke-width="1.5"/>
-      <circle cx="${xn}" cy="${y(tn)}" r="3.5" style="fill:var(--accent);stroke:var(--cell)" stroke-width="1.5"/>
-      <rect x="${xn - 15}" y="${top - 21}" width="30" height="13" rx="3" style="fill:var(--accent)"/>
-      <text x="${xn}" y="${top - 11}" text-anchor="middle" style="fill:var(--cell);font-weight:600">now</text>`;
+    s += `<line x1="${xn}" x2="${xn}" y1="${top - 8 * k}" y2="${bot - 18 * k}" style="stroke:var(--accent)" stroke-width="1.5"/>
+      <circle cx="${xn}" cy="${y(tn)}" r="${3.5 * k}" style="fill:var(--accent);stroke:var(--cell)" stroke-width="1.5"/>
+      <rect x="${xn - 15 * k}" y="${top - 21 * k}" width="${30 * k}" height="${13 * k}" rx="3" style="fill:var(--accent)"/>
+      <text x="${xn}" y="${top - 11 * k}" text-anchor="middle" style="fill:var(--cell);font-weight:600">now</text>`;
   }
-  s += `<line id="cur" y1="${top - 8}" y2="${bot - 18}" style="stroke:var(--ccur)" visibility="hidden"/>`;
+  s += `<line id="cur" y1="${top - 8 * k}" y2="${bot - 18 * k}" style="stroke:var(--ccur)" visibility="hidden"/>`;
+  const listAt = $("t-hourly").querySelector(".hlist")?.scrollTop || 0;      // keep your place in the list
   $("t-hourly").innerHTML = `<div><span class="seg" id="span"><span data-h="48" class="${hourSpan === 48 ? "on" : ""}">48 hours</span><span data-h="168" class="${hourSpan === 168 ? "on" : ""}">7 days</span></span>
     <span class="legend"><i style="background:var(--ctemp)"></i><span title="${esc(LINE_EXPLAIN)}">forecast</span><i style="height:0;border-top:2px dotted var(--cfeels)" title="Wind chill when cold and windy, heat index when hot and humid; otherwise the same as the temperature"></i><span title="Wind chill when cold and windy, heat index when hot and humid; otherwise the same as the temperature">feels like</span><i style="background:var(--cband);height:8px"></i><span title="The shaded band: the lowest to highest temperature any source forecasts for that hour">range</span><i style="background:var(--crainbar);height:8px"></i><span title="Bars: chance of rain or snow (white bars = snow)">rain/snow %</span></span></div>
-    <svg id="hsvg" width="${W}" height="${bot}">${s}</svg>`;
+    <svg id="hsvg" width="${W}" height="${bot}" data-left="${left}" data-iw="${iw}" style="--fs:${(10 * k).toFixed(1)}px">${s}</svg><div class="hlist">${hourList(H)}</div>`;
+  $("t-hourly").querySelector(".hlist").scrollTop = listAt;
   const svg = $("hsvg"), tip = $("tip");
   svg.onmousemove = e => {
-    const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(H.length - 1, Math.round((e.clientX - r.left - 30) / ((W - 44) / (H.length - 1))))), h = H[i];
+    const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(H.length - 1, Math.round((e.clientX - r.left - left) / (iw / (H.length - 1))))), h = H[i];
     const c = $("cur"); c.setAttribute("x1", x(i)); c.setAttribute("x2", x(i)); c.setAttribute("visibility", "visible");
     const nb = h.avail ?? Object.keys(h.by || {}).length, nu = (h.used || []).length;
     const how = `<div style="color:#aaa">Line: average of ${W && nu < nb ? `the best-rated ${nu} of ${nb}` : nb} source${nb === 1 ? "" : "s"} ${f0(h.temp_avg)}°` +
@@ -592,7 +630,7 @@ function renderDaily() {
     const date = new Date(d.date + "T12:00"), dd = D.detail_days[d.date] || {};
     const txt = dayText(d, dd), fl = dayFlags(d);
     const name = i === 0 ? "Today" : dayName(d.date);
-    const myP = periods.filter(p => p.name && periodDate(p) === d.date);
+    const myP = periods.filter(p => p.date === d.date);
     const yd = (v, k) => v.from_yesterday?.includes(k) ? ` title="Forecast yesterday: ${k === "hi" ? "today's high" : "this morning's low"} is no longer in its current forecast"` : "";
     const srcRows = Object.entries(d.by).map(([k, v]) => `<tr><td>${k}</td><td style="color:var(--warm)"${yd(v, "hi")}>${f0(v.hi)}°${yd(v, "hi") ? "*" : ""}</td><td style="color:var(--cold)"${yd(v, "lo")}>${f0(v.lo)}°${yd(v, "lo") ? "*" : ""}</td><td style="color:var(--rain)">${v.pop != null ? v.pop + "%" : ""}</td><td>${esc(v.text || "")}</td></tr>`).join("");
     return `<div class="day" data-i="${i}">
@@ -621,10 +659,11 @@ function renderDaily() {
 }
 // ---------------------------------------------------------------- month calendar
 // Forecast days (the same averages as 16-Day) on a calendar, and for past days what your station
-// measured. Click a forecast day for its details on the 16-Day tab.
+// measured. Click a forecast day for its details on the 16-Day tab. The whole month always shows; when the
+// tab is taller than that, the calendar goes on with as many whole weeks after it as fit.
 let calMonth = null;     // "YYYY-MM" being shown; null = this month
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-function renderMonth() {
+function renderMonth(more = true) {      // more = false: just the month
   if (!D.days.length) return;
   const today = D.days[0].date, fc = {}, act = {};
   D.days.forEach((d, i) => fc[d.date] = i);
@@ -643,6 +682,13 @@ function renderMonth() {
   const [y, m] = calMonth.split("-").map(Number);
   const start = new Date(y, m - 1, 1); start.setDate(1 - start.getDay());
   const end = new Date(y, m, 0); end.setDate(end.getDate() + 6 - end.getDay());
+  const tab = $("t-month"), monthEnd = ymd(end);      // last day of the month's own last week
+  if (more && tab.classList.contains("on"))           // more weeks than can fit; the extra ones are taken off below
+    for (let w = Math.floor(tab.clientHeight / 62); w > 0; w--) {
+      const next = [...Array(7)].map((_, i) => ymd(new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1 + i)));
+      if (!next.some(ds => fc[ds] != null || act[ds] || (ds > today && normOf(ds)))) break;     // nothing to show there
+      end.setDate(end.getDate() + 7);
+    }
   const fcAvg = (fcs, k) => { const have = Object.keys(fcs || {}).filter(src => fcs[src][k] != null);
     return wavg(bestHalf(have).map(src => [src, fcs[src][k]])); };
   const agreeTxt = { good: "good (all within 5°)", fair: "fair (within 10°)", low: "low (more than 10° apart)" };
@@ -664,8 +710,9 @@ function renderMonth() {
   };
   let cells = "";
   for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-    const ds = ymd(d), out = d.getMonth() !== m - 1 ? " out" : "", long = d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
-    const dn = `<div class="dn">${d.getDate()}</div>`;
+    const ds = ymd(d), out = d.getMonth() === m - 1 ? "" : d < new Date(y, m - 1, 1) ? " out" : " aft", long = d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+    const num = (out === " aft" && d.getDate() === 1 ? `<span class="mo">${d.toLocaleDateString("en-US", { month: "short" })}</span> ` : "") + d.getDate();
+    const dn = `<div class="dn">${num}</div>`;
     if (fc[ds] != null) {
       const i = fc[ds], x = D.days[i], dd = D.detail_days[ds] || {};
       const txt = dayText(x, dd), fl = dayFlags(x);
@@ -679,7 +726,7 @@ function renderMonth() {
         (isToday && g ? `Measured so far today: high ${f0(g.hi)}°, low ${f0(g.lo)}°\n` : "") +
         normTxt(ds).slice(1) + `\nClick for the details on the 16-Day tab.` + ext(x.hi, x.lo, out, true).t;
       const e = ext(x.hi, x.lo, out, true);
-      cells += `<div class="c fc${out}${isToday ? " today" : ""}${e.c}" data-i="${i}" title="${esc(tip)}"><div class="dn">${d.getDate()}${e.b}</div><div class="ic">${icon(dayIcon(x), 20)}</div>
+      cells += `<div class="c fc${out}${isToday ? " today" : ""}${e.c}" data-i="${i}" title="${esc(tip)}"><div class="dn">${num}${e.b}</div><div class="ic">${icon(dayIcon(x), 20)}</div>
         <div class="t"><span class="h${e.h}">${f0(x.hi)}°</span> <span class="l${e.l}">${f0(x.lo)}°</span></div>
         <div class="p">${fl.html}${wet}</div>${isToday && g ? `<div class="m">so far ${f0(g.hi)}/${f0(g.lo)}</div>` : ""}
         <div class="strip" style="background:linear-gradient(90deg,${tempColor(x.lo)},${tempColor(x.hi)})"></div></div>`;
@@ -689,7 +736,7 @@ function renderMonth() {
       const tip = `${long}\nMeasured by your station: high ${r.actual.hi.toFixed(1)}°F, low ${r.actual.lo.toFixed(1)}°F.` +
         (fh != null ? `\nForecast the day before (${W ? "average of the best-rated sources" : "average of all sources"}): high ${f0(fh)}°, low ${f0(fl)}°, off by ${miss.toFixed(1)}° on average.` : "") + normTxt(ds);
       const e = ext(r.actual.hi, r.actual.lo, out, false);
-      cells += `<div class="c past${out}${e.c}" title="${esc(tip + e.t)}"><div class="dn">${d.getDate()}${e.b}</div>
+      cells += `<div class="c past${out}${e.c}" title="${esc(tip + e.t)}"><div class="dn">${num}${e.b}</div>
         <div class="t"><span class="h${e.h}">${f0(r.actual.hi)}°</span> <span class="l${e.l}">${f0(r.actual.lo)}°</span></div>
         <div class="m">measured${miss != null ? `<br>forecast ±${miss.toFixed(0)}°` : ""}</div>
         <div class="strip" style="background:linear-gradient(90deg,${tempColor(r.actual.lo)},${tempColor(r.actual.hi)});opacity:.5"></div></div>`;
@@ -705,13 +752,13 @@ function renderMonth() {
         `\nOutlooks this far ahead show only whether a week is likely warmer or colder than usual, not daily weather.`;
       cells += `<div class="c norm${out}" title="${esc(tip)}">${dn}
         <div class="t"><span class="h">${f0(nn.hi)}°</span> <span class="l">${f0(nn.lo)}°</span></div>
-        <div class="m">normal</div>${lean && !out ? `<div class="lean ${lean}">${lean === "warmer" ? "↗ warmer" : "↘ colder"}</div>` : ""}</div>`;
+        <div class="m">normal</div>${lean && out !== " out" ? `<div class="lean ${lean}">${lean === "warmer" ? "↗ warmer" : "↘ colder"}</div>` : ""}</div>`;
     } else {
       cells += `<div class="c none${out}" title="${esc(long + (ds > today ? "\nBeyond the 16-day forecast." : "\nNo record for this day."))}">${dn}</div>`;
     }
   }
   const title = new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
-  $("t-month").innerHTML = `<div class="calbar"><span class="mb${calMonth <= first ? " off" : ""}" data-m="-1" title="Previous month">‹</span>
+  tab.innerHTML = `<div class="calbar"><span class="mb${calMonth <= first ? " off" : ""}" data-m="-1" title="Previous month">‹</span>
       <b>${title}</b><span class="mb${calMonth >= last ? " off" : ""}" data-m="1" title="Next month">›</span>
       <span class="legend" title="${esc("Forecast days show the high and low (the same averages as the 16-Day tab), an icon and the chance of rain or snow (or the snow amount). " +
         "Past days show what your station measured, grey, with how far the day-before forecast was off.\nThe coloured strip runs from the low's colour to the high's: purple below 10°, blue below 32°, teal below 50°, green below 70°, orange below 85°, red above.\nRed ▲ = the month's warmest high, blue ▼ = its coldest low, counting both measured and forecast days (shown only for days in the month).\nHover a day for more; click a forecast day for its details.")}">
@@ -719,6 +766,15 @@ function renderMonth() {
     <div class="cal">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(w => `<div class="wd">${w}</div>`).join("")}${cells}</div>
     ${hasNormals ? `<p class="calnote">Faded days are past the 16-day forecast: the <b>normal</b> high and low for the date (1991–2020).
       <span style="color:var(--warm)">↗ warmer</span> / <span style="color:var(--cold)">↘ colder</span> = the seasonal outlook leans that way for that week; no arrow = no clear lean.</p>` : ""}`;
+  // take off the weeks that don't fit, but never any of the month itself
+  let extra = Math.round((end - new Date(monthEnd + "T00:00")) / 604800000);
+  const cal = tab.querySelector(".cal"), note = tab.querySelector(".calnote");
+  cal.classList.toggle("more", extra > 0);       // first: it shows labels that add height
+  for (; extra > 0 && tab.scrollHeight > tab.clientHeight; extra--) {
+    for (let i = 0; i < 7; i++) cal.lastElementChild.remove();
+    if (note && !cal.querySelector(".norm")) note.remove();
+  }
+  cal.classList.toggle("more", extra > 0);
 }
 document.addEventListener("click", e => {
   const mb = e.target.closest("#t-month .mb");
@@ -728,13 +784,6 @@ document.addEventListener("click", e => {
   if (c) { showTab("daily"); app()?.remember("tab", "daily");
     const box = $("dd" + c.dataset.i); box.classList.add("open"); box.previousElementSibling.scrollIntoView({ block: "start" }); }
 });
-function periodDate(p) {
-  // NWS period names: "Today", "Tonight", "Wednesday", "Wednesday Night"...
-  const base = new Date(D.updated); const names = D.days.map(d => d.date);
-  if (/^(today|this afternoon|this morning|tonight|overnight)/i.test(p.name)) return names[0];
-  const wd = p.name.split(" ")[0];
-  return names.find(d => dayName(d, true) === wd);
-}
 
 // ---------------------------------------------------------------- accuracy (forecast vs your station)
 let accDays = 30;   // the period scored; changed with the "over the last … days" box (remembered)
@@ -751,8 +800,8 @@ const ACC_EXPLAIN = "Accuracy: how close each source's forecast came to the high
   "The global models were filled in from Open-Meteo's archive of past runs; other sources are scored " +
   "from the day WeatherDial started saving their forecasts.";
 
-function accuracy(lead = accLead) {
-  const rows = (D.verify || []).slice(0, accDays), per = {};
+function accuracy(lead = accLead, rows = (D.verify || []).slice(0, accDays)) {
+  const per = {};
   for (const r of rows)
     for (const [s, f] of Object.entries((lead === 1 ? r.fc : r.ahead?.[lead]) || {}))
       for (const k of ["hi", "lo"])
@@ -792,26 +841,28 @@ const BEST_MIN = 3;
 // today), SC[2] for the day after, ... SC[5] for day 5 and beyond. W = SC[1].W, also used as "on".
 let SC = {};
 const leadOfDay = i => Math.min(5, Math.max(1, i));
-function bestHalf(srcs, L = 1) {
-  const sc = SC[L];
+function bestHalf(srcs, L = 1, sc = SC[L]) {
   if (!W || !sc || srcs.length <= BEST_MIN) return srcs;
   const keep = Math.max(BEST_MIN, Math.ceil(srcs.length / 2)), m = s => sc.missOf[s] ?? sc.missTypical;
   return [...srcs].sort((a, b) => m(a) - m(b) || a.localeCompare(b)).slice(0, keep);
 }
-function wavg(pairs, L = 1) {           // [[source, value]] -> weighted (or plain) average
-  const w0 = W ? (SC[L]?.W || W) : null;
+function wavg(pairs, L = 1, sc = SC[L]) {           // [[source, value]] -> weighted (or plain) average
+  const w0 = W ? (sc?.W || W) : null;
   let sum = 0, wsum = 0;
   for (const [s, v] of pairs) { const w = w0 ? (w0[s] ?? w0._typical) : 1; sum += v * w; wsum += w; }
   return wsum ? sum / wsum : null;
 }
 const usedTxt = (used, all) => used.length < all ? `the best-rated ${used.length} of ${all} sources (${used.join(", ")})` : `all ${all} sources`;
+function scoreSet(A) {                  // accuracy() -> what bestHalf and wavg need
+  const missOf = {};
+  for (const [s, a] of Object.entries(A.by)) if (a.n >= 7) missOf[s] = a.mae;
+  const ms = Object.values(missOf).sort((a, b) => a - b);
+  return { W: sourceWeights(A), missOf, missTypical: ms.length ? ms[Math.floor(ms.length / 2)] : 0 };
+}
 function applyWeights() {
   SC = {};
   for (const L of LEADS) {
-    const A = accuracy(L), missOf = {};
-    for (const [s, a] of Object.entries(A.by)) if (a.n >= 7) missOf[s] = a.mae;
-    const ms = Object.values(missOf).sort((a, b) => a - b);
-    SC[L] = { W: sourceWeights(A), missOf, missTypical: ms.length ? ms[Math.floor(ms.length / 2)] : 0 };
+    SC[L] = scoreSet(accuracy(L));
     if (L > 1 && !SC[L].W) SC[L] = SC[L - 1];        // not enough history that far ahead yet
   }
   W = weighted ? SC[1].W : null;
@@ -932,6 +983,71 @@ function yesterdayMiss() {
   return { actual: r.actual, by, best: Object.keys(by).filter(s => by[s].miss - min < 0.001) };
 }
 
+// The scoreboard (Compare): the most accurate source for each range, next to WeatherDial's own forecast.
+// WeatherDial's score is a replay: for every past day, today's method (best-rated half, weighted) is run on the
+// forecasts saved for it, with the sources rated only on days that were already over when they were made.
+// Both are scored on the same days. A source needs 7 days and most (70%) of the replayed days to be listed.
+const BOARD_MIN = 7, BOARD_SHARE = 0.7;
+let boardMemo = { key: "", board: null };
+function scoreboard() {
+  const V = D.verify || [], key = [accDays, !!W, JSON.stringify(V)].join("|");
+  if (boardMemo.key === key) return boardMemo.board;
+  const mean = a => a.reduce((x, y) => x + y, 0) / a.length, ranges = [];
+  for (const L of LEADS) {
+    const own = [], per = {};           // own: [[row index, miss]], per: {source: [[row index, miss]]}
+    V.slice(0, accDays).forEach((r, ri) => {
+      const fc = (L === 1 ? r.fc : r.ahead?.[L]) || {}, made = new Date(r.date + "T12:00");
+      made.setDate(made.getDate() - L);
+      const cut = ymd(made), sc = scoreSet(accuracy(L, V.filter(p => p.date < cut).slice(0, accDays)));
+      if (!sc.W) return;                 // no source had 7 scored days yet
+      for (const k of ["hi", "lo"]) {
+        const have = Object.keys(fc).filter(s => fc[s][k] != null);
+        if (have.length <= BEST_MIN || r.actual[k] == null) continue;
+        own.push([ri, Math.abs(wavg(bestHalf(have, L, sc).map(s => [s, fc[s][k]]), L, sc) - r.actual[k])]);
+        for (const s of have) (per[s] ??= []).push([ri, Math.abs(fc[s][k] - r.actual[k])]);
+      }
+    });
+    const nDays = a => new Set(a.map(x => x[0])).size, days = nDays(own);
+    const list = Object.entries(per).map(([s, a]) => { const on = new Set(a.map(x => x[0]));
+        return { s, n: on.size, mae: mean(a.map(x => x[1])), wd: mean(own.filter(x => on.has(x[0])).map(x => x[1])) }; })
+      .filter(x => x.n >= BOARD_MIN && x.n >= days * BOARD_SHARE).sort((a, b) => a.mae - b.mae);
+    if (list.length) ranges.push({ L, days, list });
+  }
+  // overall: the average over the ranges, for sources listed in every one of them
+  let overall = null;
+  if (ranges.length) {
+    const all = ranges[0].list.map(x => x.s).map(s => ranges.map(r => r.list.find(x => x.s === s))).filter(a => a.every(Boolean))
+      .map(a => ({ s: a[0].s, mae: mean(a.map(x => x.mae)), wd: mean(a.map(x => x.wd)) })).sort((a, b) => a.mae - b.mae);
+    overall = all[0] || null;
+  }
+  boardMemo = { key, board: { ranges, overall } };
+  return boardMemo.board;
+}
+const BOARD_EXPLAIN = "How far off the high and low were on average, compared with what your station measured. Lower is better.\n" +
+  "WeatherDial = the panel's own forecast. Its score is worked out by running today's method on the forecasts saved for each past day, " +
+  "with the sources rated only on what was known at the time.\n" +
+  "On each row WeatherDial and the best source are scored on the same days. Green = the lower miss (both when within 0.1°).\n" +
+  "Small gaps over a few weeks are partly luck: the best source can change.";
+function boardHtml() {
+  const B = scoreboard();
+  let h = `<h4 title="${esc(BOARD_EXPLAIN)}">Most accurate source ⓘ</h4>`;
+  if (!B.ranges.length) return h + `<p style="color:var(--dim);font-size:12px;margin:2px 0 8px">Not enough history yet: it fills in after about two weeks of scored days.</p>`;
+  const o = B.overall, d1 = v => v.toFixed(1), near = (a, b) => Math.abs(a - b) < 0.1;
+  const verdict = (wd, best) => near(wd, best) ? "about level with it" : wd < best ? `${d1(best - wd)}° better` : `${d1(wd - best)}° behind it`;
+  if (o) h += `<p class="boardtop">Best source overall: <b>${esc(o.s)}</b> ±${d1(o.mae)}° · WeatherDial's forecast ±${d1(o.wd)}°, ${verdict(o.wd, o.mae)}</p>`;
+  h += `<table class="cmp board"><tr><th>Forecast made</th><th>Best source</th><th>Next best</th><th>WeatherDial</th><th>Days</th></tr>`;
+  for (const L of LEADS) {
+    const r = B.ranges.find(x => x.L === L), name = L === 1 ? "the day before" : `${L} days before`;
+    if (!r) { h += `<tr><td>${name}</td><td colspan="4" style="color:var(--faint)">not enough history yet</td></tr>`; continue; }
+    const [a, b] = r.list, win = "color:var(--good);font-weight:600";
+    const tip = `Forecasts made ${name}, ranked:\n` + r.list.map((x, i) => `${i + 1}. ${x.s} ±${d1(x.mae)}° (${x.n} days)`).join("\n") +
+      `\n\nWeatherDial on the best source's ${a.n} days: ±${d1(a.wd)}°, ${verdict(a.wd, a.mae)}.`;
+    h += `<tr title="${esc(tip)}"><td>${name}</td><td style="${a.mae < a.wd || near(a.mae, a.wd) ? win : ""}">${esc(a.s)} ±${d1(a.mae)}°</td>
+      <td style="color:var(--dim)">${b ? `${esc(b.s)} ±${d1(b.mae)}°` : "–"}</td><td style="${a.wd < a.mae || near(a.mae, a.wd) ? win : ""}">±${d1(a.wd)}°</td><td style="color:var(--dim)">${a.n}</td></tr>`;
+  }
+  return h + `</table>`;
+}
+
 function renderCompare() {
   const days = D.days.slice(0, 8), srcs = [...new Set(days.flatMap(d => Object.keys(d.by)))];
   const A = accuracy(), Y = yesterdayMiss();
@@ -947,7 +1063,7 @@ function renderCompare() {
   const cell = (d, s, i) => { const v = d.by[s], out = W && d.used && !d.used.hi.includes(s); if (!v || (v.hi == null && v.lo == null)) return `<td style="color:var(--faint)" title="${s} has no forecast for this day">–</td>`;
     const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nHigh ${vs(v.hi, d.hi)}\nLow ${vs(v.lo, d.lo)}${yTxt(v)}${v.pop != null ? "\nChance of rain/snow " + v.pop + "%" : ""}${v.text ? "\n" + v.text : ""}` + (out ? "\nNot among the best-rated sources for this day, so not in its average (dimmed)." : "");
     return `<td title="${esc(tip)}"${out ? ' style="opacity:.4"' : ""}><span class="${dev(v.hi, d.hi)}">${f0(v.hi)}</span><span style="color:var(--faint)">/</span><span class="${dev(v.lo, d.lo)}">${f0(v.lo)}</span></td>`; };
-  let h = `<h4>Highs / lows by source</h4>${accSelector(A)}<table class="cmp"><tr><th></th><th title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
+  let h = `${accSelector(A)}${boardHtml()}<h4>Highs / lows by source</h4><table class="cmp"><tr><th></th><th title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
   h += srcs.map(s => `<tr>${nameCell(s)}<td>${accBadge(s, A)}</td>${days.map((d, i) => cell(d, s, i)).join("")}</tr>`).join("");
   const avgTip = d => W
     ? `Average of ${usedTxt(d.used.hi, d.avail.hi)}, ranked by their accuracy ${d.lead} day${d.lead === 1 ? "" : "s"} ahead, the more accurate ones counting more: high ${f0(d.hi)}°, low ${f0(d.lo)}°.\nPlain average of every source would be ${f0(d.hi_simple)}° / ${f0(d.lo_simple)}°.`
@@ -1214,10 +1330,13 @@ function mercuryTubes(n, g) {
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${s}</svg>`;
 }
 
-// Trend graphs: the last 24 or 72 hours of pressure, temperature and wind.
+// Trend graphs: the last 24 or 72 hours of pressure, temperature and wind. The three share the tab's height
+// (never smaller than their normal size); on a tall and wide enough panel the lettering and lines grow too.
 function trendGraphs(n, g, hours = 24) {
   const W = Math.max(320, innerW()), now = Date.now() / 1000, t0 = now - hours * 3600;
-  const every = hours > 24 ? 12 : 6, bw = hours > 24 ? 1.5 : 3;
+  const grow = Math.max(1, (tabH - 50) / 344);                              // 344 = the three at normal size
+  const q = Math.max(1, Math.min(1.5, 1 + (grow - 1) * .4, W / 500));       // lettering
+  const every = hours > 24 ? 12 : W / q >= 480 ? 3 : 6;
   const lab = e => { const d = new Date(e * 1000), hr = d.toLocaleTimeString("en-US", { hour: "numeric" });
     return hours > 24 ? d.toLocaleDateString("en-US", { weekday: "short" }) + " " + hr.replace(" ", "").replace("M", "").toLowerCase() : hr; };
   const chart = (title, rows, series, opts) => {
@@ -1225,33 +1344,34 @@ function trendGraphs(n, g, hours = 24) {
     if (pts.length < 2) return `<div class="gcap">${title}: not enough history yet</div>`;
     const ov = (opts.overlay?.rows || []).filter(r => r[0] >= t0 - 1800);   // dotted comparison line
     const leg = opts.overlay && ov.length > 1;                               // legend gets its own line
-    const h = leg ? 124 : 110, L = 40, Rr = 10, T = leg ? 36 : 22, B = 18, ih = h - T - B, iw = W - L - Rr;
+    const h = Math.floor((leg ? 124 : 110) * grow), L = 40 * q, Rr = 10 * q, T = (leg ? 36 : 22) * q, B = 18 * q, ih = h - T - B, iw = W - L - Rr;
+    const bw = Math.max(hours > 24 ? 1.5 : 3, iw / (hours * 4) * .55);      // gust bars: one per 15 minutes
     const vals = pts.flatMap(r => series.map(sr => r[sr.i])).concat(ov.map(r => r[1])).filter(v => v != null);
     let lo = Math.min(...vals), hi = Math.max(...vals);
     if (opts.zero) lo = 0;
     const pad = Math.max((hi - lo) * .12, opts.minSpan / 2); lo -= opts.zero ? 0 : pad; hi += pad;
     const X = t => L + (t - t0) / (now - t0) * iw, Y = v => T + ih - (v - lo) / (hi - lo) * ih;
-    let s = `<text x="${L}" y="14" style="fill:var(--text);font:600 12px 'Segoe UI'">${title}</text>` +
+    let s = `<text x="${L}" y="${14 * q}" style="fill:var(--text);font:600 ${12 * q}px 'Segoe UI'">${title}</text>` +
       (leg ? `<g style="cursor:help"><title>${esc(opts.overlay.tip)}</title>
-          <line x1="${L}" x2="${L + 18}" y1="25" y2="25" style="stroke:${series[0].c}" stroke-width="2"/>
-          <text x="${L + 22}" y="28" style="fill:var(--dim);font-size:10px">measured</text>
-          <line x1="${L + 78}" x2="${L + 96}" y1="25" y2="25" style="stroke:${opts.overlay.c}" stroke-width="1.8" stroke-dasharray="2 3"/>
-          <text x="${L + 100}" y="28" style="fill:var(--dim);font-size:10px">${opts.overlay.label} ⓘ</text></g>` : "") + `
-      <text x="${W - Rr}" y="14" text-anchor="end" style="fill:var(--dim);font-size:11px">${opts.summary}</text>`;
+          <line x1="${L}" x2="${L + 18 * q}" y1="${25 * q}" y2="${25 * q}" style="stroke:${series[0].c}" stroke-width="${2 * q}"/>
+          <text x="${L + 22 * q}" y="${28 * q}" style="fill:var(--dim);font-size:${10 * q}px">measured</text>
+          <line x1="${L + 78 * q}" x2="${L + 96 * q}" y1="${25 * q}" y2="${25 * q}" style="stroke:${opts.overlay.c}" stroke-width="${1.8 * q}" stroke-dasharray="2 3"/>
+          <text x="${L + 100 * q}" y="${28 * q}" style="fill:var(--dim);font-size:${10 * q}px">${opts.overlay.label} ⓘ</text></g>` : "") + `
+      <text x="${W - Rr}" y="${14 * q}" text-anchor="end" style="fill:var(--dim);font-size:${11 * q}px">${opts.summary}</text>`;
     for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4, y = Y(v);
-      s += `<line x1="${L}" x2="${W - Rr}" y1="${y}" y2="${y}" style="stroke:var(--cgrid)"/><text x="${L - 4}" y="${y + 3}" text-anchor="end" style="fill:var(--faint);font-size:9px">${opts.fmt(v)}</text>`; }
+      s += `<line x1="${L}" x2="${W - Rr}" y1="${y}" y2="${y}" style="stroke:var(--cgrid)"/><text x="${L - 4}" y="${y + 3 * q}" text-anchor="end" style="fill:var(--${q > 1.1 ? "dim" : "faint"});font-size:${9 * q}px">${opts.fmt(v)}</text>`; }
     for (let hAgo = hours; hAgo >= 0; hAgo -= every) { const x = X(now - hAgo * 3600);
-      s += `<line x1="${x}" x2="${x}" y1="${T}" y2="${T + ih}" style="stroke:var(--cgrid)"/><text x="${x}" y="${h - 4}" text-anchor="middle" style="fill:var(--faint);font-size:9px">${hAgo ? lab(now - hAgo * 3600) : "now"}</text>`; }
+      s += `<line x1="${x}" x2="${x}" y1="${T}" y2="${T + ih}" style="stroke:var(--cgrid)"/><text x="${x}" y="${h - 4}" text-anchor="${hAgo ? "middle" : "end"}" dx="${hAgo ? 0 : Rr}" style="fill:var(--${q > 1.1 ? "dim" : "faint"});font-size:${9 * q}px">${hAgo ? lab(now - hAgo * 3600) : "now"}</text>`; }
     if (ov.length > 1) {
       const xs = r => Math.max(L, Math.min(W - Rr, X(r[0])));
-      s += `<path d="M${ov.map(r => `${xs(r).toFixed(1)} ${Y(r[1]).toFixed(1)}`).join("L")}" fill="none" style="stroke:${opts.overlay.c}" stroke-width="1.8" stroke-dasharray="2 3"/>`;
+      s += `<path d="M${ov.map(r => `${xs(r).toFixed(1)} ${Y(r[1]).toFixed(1)}`).join("L")}" fill="none" style="stroke:${opts.overlay.c}" stroke-width="${1.8 * q}" stroke-dasharray="2 3"/>`;
     }
     for (const sr of series) {
       const p = pts.filter(r => r[sr.i] != null);
       if (sr.bars) s += p.map(r => `<rect x="${X(r[0]) - bw / 2}" y="${Y(r[sr.i])}" width="${bw}" height="${T + ih - Y(r[sr.i])}" style="fill:${sr.c}" opacity=".55"/>`).join("");
-      else s += `<path d="M${p.map(r => `${X(r[0]).toFixed(1)} ${Y(r[sr.i]).toFixed(1)}`).join("L")}" fill="none" style="stroke:${sr.c}" stroke-width="2"/>`;
+      else s += `<path d="M${p.map(r => `${X(r[0]).toFixed(1)} ${Y(r[sr.i]).toFixed(1)}`).join("L")}" fill="none" style="stroke:${sr.c}" stroke-width="${2 * q}"/>`;
     }
-    for (const m of opts.marks || []) if (m.v != null) s += `<circle cx="${X(m.t)}" cy="${Y(m.v)}" r="3.5" style="fill:${m.c}"><title>${esc(m.title)}</title></circle>`;
+    for (const m of opts.marks || []) if (m.v != null) s += `<circle cx="${X(m.t)}" cy="${Y(m.v)}" r="${3.5 * q}" style="fill:${m.c}"><title>${esc(m.title)}</title></circle>`;
     // hover strips with the reading at that time
     const step = iw / pts.length;
     s += pts.map(r => `<rect x="${X(r[0]) - step / 2}" y="${T}" width="${step}" height="${ih}" fill="transparent"><title>${new Date(r[0] * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}: ${opts.tip(r)}</title></rect>`).join("");
@@ -1472,6 +1592,7 @@ function showTab(t) {
   document.querySelectorAll("nav div").forEach(d => d.classList.toggle("on", d.dataset.t === t));
   document.querySelectorAll(".tab").forEach(d => d.classList.toggle("on", d.id === "t-" + t));
   if (t === "radar" && D) radar();
+  if (t === "month" && D) renderMonth();     // how many weeks fit is only known while it's showing
 }
 $("nav").onclick = e => { const t = e.target.dataset.t; if (!t) return; showTab(t); app()?.remember("tab", t); };
 document.body.addEventListener("click", e => {
@@ -1585,7 +1706,7 @@ function setPanelWidth(w, save) {
   panelW = Math.round(Math.max(460, Math.min(screen.availWidth / z - 20, w)));
   document.documentElement.style.setProperty("--pw", panelW + "px");
   clearTimeout(wTimer);   // redraw the chart (and radar) once the size settles
-  wTimer = setTimeout(() => { if (D) { renderHourly(); renderGauges(); if ($("t-radar").classList.contains("on")) radar(); } }, save ? 0 : 60);
+  wTimer = setTimeout(() => { if (D) { renderHourly(); renderGauges(); renderMonth(); if ($("t-radar").classList.contains("on")) radar(); } }, save ? 0 : 60);
   if (save) app()?.remember("pw", panelW);
 }
 const wgrip = $("wgrip");
@@ -1608,7 +1729,7 @@ function setTabHeight(h, save, noCap) {
   const maxH = noCap ? 5000 : Math.max(200, screen.availHeight / z - rest - 20);   // never taller than the screen
   tabH = Math.round(Math.max(200, Math.min(maxH, h)));
   document.documentElement.style.setProperty("--tabh", tabH + "px");
-  if (D) renderGauges();   // the gauges size themselves to the tab
+  if (D) { renderGauges(); if ($("t-month").classList.contains("on")) renderMonth(); if ($("t-hourly").classList.contains("on")) renderHourly(); }   // these size themselves to the tab
   if (save) app()?.remember("tabh", tabH);
 }
 const grip = $("grip");
@@ -1623,9 +1744,14 @@ grip.addEventListener("pointerdown", e => {
 });
 grip.addEventListener("dblclick", () => {
   const t = document.querySelector(".tab.on"), cs = getComputedStyle(t);
+  if (D && t.id === "t-hourly") renderHourly(true, true);
+  const list = t.querySelector(".hlist");
+  if (list) list.style.flex = "0 0 290px";              // the chart and about 12 hours of the list
+  if (D && t.id === "t-month") renderMonth(false);      // fit the month itself, not the weeks after it
   t.style.height = "auto";
   const h = t.offsetHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
   t.style.height = "";
+  if (list) list.style.flex = "";
   setTabHeight(h, true);
 });
 document.addEventListener("mousedown", e => {
@@ -1673,7 +1799,7 @@ window.addEventListener("pywebviewready", async () => {
 });
 
 async function load(force) {
-  if (!force && document.activeElement?.classList.contains("accsel")) return;   // dropdown open: wait
+  if (!force && document.activeElement?.matches(".accsel, .leadsel")) return;   // dropdown open: wait
   try {
     const r = await fetch("data/latest.json" + (force ? "?force=1" : ""), { cache: "no-store" });
     D = await r.json();
@@ -1713,7 +1839,7 @@ load().then(() => {   // ?tab=daily / ?compact: open that way (used for screensh
   if (Q.get("open")) $("dd" + Q.get("open"))?.classList.add("open");
   if (Q.get("hover")) {   // show the hourly tooltip at hour N
     const svg = $("hsvg"), r = svg.getBoundingClientRect(), n = Math.min(hourSpan, D.hourly.length);
-    const px = r.left + 30 + (+Q.get("hover")) * (innerW() - 44) / (n - 1);
+    const px = r.left + +svg.dataset.left + (+Q.get("hover")) * svg.dataset.iw / (n - 1);
     svg.dispatchEvent(new MouseEvent("mousemove", { clientX: px, clientY: r.top + 90, bubbles: true }));
   }
   if (Q.has("menu")) { menu.hidden = false; menu.style.left = "300px"; menu.style.top = "70px"; }
