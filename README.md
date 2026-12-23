@@ -54,8 +54,9 @@ forecasters' discussion). Elsewhere everything else still works.
   **⚡** tag when the severe-storm risk is 30 or more out of 100, and a description for days
   the NWS wording doesn't reach. Click the day for the details.
 - **Month:** a calendar. Forecast days show the icon, high/low (the same averages as 16-Day),
-  chance of rain or snow (or the snow amount) and a colour strip; past days show what your
-  station measured, with how far the day-before forecast was off. A red ▲ marks the month's
+  chance of rain or snow (or the snow amount) and a colour strip; past days show the
+  high and low your station measured that day, midnight to midnight, with how far the day-before
+  forecast was off (its low is compared with that night's, see below). A red ▲ marks the month's
   warmest high and a blue ▼ its coldest low. ‹ › change month; hover a day for more; click a
   forecast day to open it on the 16-Day tab. The whole month always shows; make the panel
   taller and the calendar goes on into the next month with as many weeks as fit
@@ -343,7 +344,8 @@ Underground. Weather Display can do that upload for you.
 - Every few minutes WeatherDial saves each source's forecast for the next 5 days. The one a
   source made **the day before** a date is its *next-day forecast* for that date.
 - Once a day and its night are over (9 am the next morning), it records the **actual** high and
-  overnight low your station measured: from the
+  overnight low your station measured (6 pm to 9 am, the same hours the forecast lows cover; the
+  Month tab's past days show the midnight-to-midnight low instead, which isn't scored): from the
   Tempest cloud history if you have the token (complete, minute by minute), otherwise from
   WeatherDial's own readings, but only if it ran all day with no gap over an hour.
 - The badge is the average miss over the period you pick: **±3.3°** means that source's

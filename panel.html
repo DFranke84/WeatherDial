@@ -697,7 +697,7 @@ function renderMonth(more = true) {      // more = false: just the month
   for (let dd = new Date(y, m - 1, 1); dd.getMonth() === m - 1; dd.setDate(dd.getDate() + 1)) {
     const ds = ymd(dd);
     if (fc[ds] != null) inMonth.push([Math.round(D.days[fc[ds]].hi), Math.round(D.days[fc[ds]].lo)]);
-    else if (act[ds]) inMonth.push([Math.round(act[ds].actual.hi), act[ds].actual.lo != null ? Math.round(act[ds].actual.lo) : null]);
+    else if (act[ds]) inMonth.push([Math.round(act[ds].actual.hi), act[ds].actual.day_lo != null ? Math.round(act[ds].actual.day_lo) : null]);
   }
   const topHi = inMonth.length ? Math.max(...inMonth.map(v => v[0])) : null, botLo = inMonth.length ? Math.min(...inMonth.map(v => v[1]).filter(v => v != null)) : null;
   const mName = new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long" });
@@ -731,15 +731,18 @@ function renderMonth(more = true) {      // more = false: just the month
         <div class="p">${fl.html}${wet}</div>${isToday && g ? `<div class="m">so far ${f0(g.hi)}/${f0(g.lo)}</div>` : ""}
         <div class="strip" style="background:linear-gradient(90deg,${tempColor(x.lo)},${tempColor(x.hi)})"></div></div>`;
     } else if (act[ds]) {
-      const r = act[ds], fh = fcAvg(r.fc, "hi"), fl = fcAvg(r.fc, "lo");
+      // shown: what happened midnight to midnight (day_lo). The forecast's low is for the night after, so
+      // it's compared with the station's low over those same hours (lo).
+      const r = act[ds], fh = fcAvg(r.fc, "hi"), fl = fcAvg(r.fc, "lo"), dl = r.actual.day_lo;
       const miss = fh != null && fl != null && r.actual.lo != null ? (Math.abs(fh - r.actual.hi) + Math.abs(fl - r.actual.lo)) / 2 : null;
-      const tip = `${long}\nMeasured by your station: high ${r.actual.hi.toFixed(1)}°F, ${r.actual.lo != null ? `overnight low ${r.actual.lo.toFixed(1)}°F` : "overnight low not in yet (known after 9 am the next morning)"}.` +
-        (fh != null ? `\nForecast the day before (${W ? "average of the best-rated sources" : "average of all sources"}): high ${f0(fh)}°, low ${f0(fl)}°${miss != null ? `, off by ${miss.toFixed(1)}° on average` : ""}.` : "") + normTxt(ds);
-      const e = ext(r.actual.hi, r.actual.lo, out, false);
+      const tip = `${long}\nMeasured by your station, midnight to midnight: high ${r.actual.hi.toFixed(1)}°F, low ${dl != null ? dl.toFixed(1) : "–"}°F.` +
+        (fh != null ? `\n\nForecast the day before (${W ? "average of the best-rated sources" : "average of all sources"}): high ${f0(fh)}°, then ${f0(fl)}° overnight (6 pm to 9 am).` +
+          (miss != null ? `\nThat night your station measured ${r.actual.lo.toFixed(1)}°F, so the forecast was off by ${miss.toFixed(1)}° on average.` : "\nNo overnight low measured yet to compare it with (it comes in after 9 am the next morning).") : "") + normTxt(ds);
+      const e = ext(r.actual.hi, dl, out, false);
       cells += `<div class="c past${out}${e.c}" title="${esc(tip + e.t)}"><div class="dn">${num}${e.b}</div>
-        <div class="t"><span class="h${e.h}">${f0(r.actual.hi)}°</span> <span class="l${e.l}">${f0(r.actual.lo)}°</span></div>
+        <div class="t"><span class="h${e.h}">${f0(r.actual.hi)}°</span> <span class="l${e.l}">${f0(dl)}°</span></div>
         <div class="m">measured${miss != null ? `<br>forecast ±${miss.toFixed(0)}°` : ""}</div>
-        <div class="strip" style="background:linear-gradient(90deg,${tempColor(r.actual.lo ?? r.actual.hi)},${tempColor(r.actual.hi)});opacity:.5"></div></div>`;
+        <div class="strip" style="background:linear-gradient(90deg,${tempColor(dl ?? r.actual.hi)},${tempColor(r.actual.hi)});opacity:.5"></div></div>`;
     } else if (ds > today && normOf(ds)) {
       // beyond the forecast: the normal for the date, plus the seasonal outlook's lean for that week
       hasNormals = true;
@@ -1060,7 +1063,7 @@ function renderCompare() {
   const nameCell = s => { const f = Y?.by[s], win = Y?.best.includes(s);
     const tip = !Y ? "" : !f ? `${s}: no saved forecast of both high and low for yesterday.`
       : `${win ? "Closest forecast for yesterday" + (Y.best.length > 1 ? " (tied)" : "") + "\n" : ""}${s} said ${f0(f.hi)}° / ${f0(f.lo)}° the day before.\n` +
-        `Your station measured ${Y.actual.hi.toFixed(1)}° / ${Y.actual.lo.toFixed(1)}°.\nOff by ${f.miss.toFixed(1)}° on average.`;
+        `Your station measured ${Y.actual.hi.toFixed(1)}° and ${Y.actual.lo.toFixed(1)}° overnight.\nOff by ${f.miss.toFixed(1)}° on average.`;
     return `<td${tip ? ` title="${esc(tip)}"` : ""}${win ? ' class="best"' : ""}>${s}</td>`; };
   const dev = (v, avg) => v == null || avg == null ? "" : v - avg >= 4 ? "dev-hi" : v - avg <= -4 ? "dev-lo" : "";
   const vs = (v, avg) => { if (v == null) return "no forecast"; const d = Math.round(v - avg);
