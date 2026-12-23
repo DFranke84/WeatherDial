@@ -646,7 +646,8 @@ def record_forecasts(fc_daily, today):
         for d in days:
             lead = (dt.date.fromisoformat(d["date"]) - t0).days
             if 1 <= lead <= 5 and (d.get("hi") is not None or d.get("lo") is not None):
-                arc.setdefault(d["date"], {}).setdefault(src, {})[str(lead)] = {"hi": d.get("hi"), "lo": d.get("lo")}
+                arc.setdefault(d["date"], {}).setdefault(src, {})[str(lead)] = {
+                    "hi": d.get("hi"), "lo": d.get("lo"), **({"pop": d["pop"]} if d.get("pop") is not None else {})}
     cutoff = (t0 - dt.timedelta(days=400)).isoformat()
     save_if_changed(FORECASTS, {k: v for k, v in arc.items() if k >= cutoff})
 
@@ -875,11 +876,73 @@ def src_backfill(cfg, keys, clock):
     return {"daily": [], "hourly": [], "backfill": done}
 
 
+# ---- did it rain or snow? For scoring the chances of rain and snow.
+# precip_days.json: {date: {station, air, snow}} - inches at your station, and at the nearest airport
+# (rain and melted snow, then snow depth that fell). A Tempest measures rain but misses most snow, so
+# the airport's official daily record fills that in.
+PRECIP = VDIR / "precip_days.json"
+
+
+def src_precip(cfg, keys, clock):
+    """The last 30 days' official rain and snow at the nearest airport, from the NOAA-supported
+    Applied Climate Information System (no key)."""
+    ask = lambda what, p: get(f"https://data.rcc-acis.org/{what}?params=" + urllib.parse.quote(json.dumps(p)), timeout=12)
+    today = clock.day(clock.from_epoch(time.time()))
+    lat, lon = round(cfg["lat"], 1), round(cfg["lon"], 1)
+    old = (load_json(CACHE / "src_precip.json") or {}).get("data") or {}
+    sid, name = (old["sid"], old["station"]) if old.get("at") == [lat, lon] else (None, None)   # looked up once
+    found = [] if sid else ask("StnMeta", {"bbox": f"{lon - 1:.1f},{lat - .7:.1f},{lon + 1:.1f},{lat + .7:.1f}",
+                            "elems": "pcpn", "meta": "name,sids,ll,valid_daterange"})["meta"]
+    near = []
+    for s in found:         # airports only (id type 5): they count from midnight to midnight, as the forecasts do
+        code = next((i.split()[0] for i in s["sids"] if i.endswith(" 5")), None)
+        if code and s["valid_daterange"][0] and s["valid_daterange"][0][1] >= day_shift(today, -7):
+            near.append((math.hypot(s["ll"][1] - cfg["lat"], (s["ll"][0] - cfg["lon"]) * math.cos(math.radians(cfg["lat"]))), code, s["name"].title()))
+    if near:
+        _, sid, name = min(near)
+    if not sid:
+        raise ValueError("no airport with a daily rain record nearby")
+    rows = ask("StnData", {"sid": sid, "sdate": day_shift(today, -30), "edate": day_shift(today, -1),
+                           "elems": [{"name": "pcpn"}, {"name": "snow"}]})["data"]
+
+    def inches(v):          # "T" = a trace, too little to measure; "M" = missing
+        try:
+            return 0.0 if v == "T" else float(v)
+        except ValueError:
+            return None
+    return {"daily": [], "hourly": [], "station": name, "sid": sid, "at": [lat, lon],
+            "precip": {d: {"air": inches(p), "snow": inches(s)} for d, p, s in rows}}
+
+
+def record_precip(air, station):
+    """air: src_precip's days; station: {date: inches your own station measured over the whole day}."""
+    log = load_json(PRECIP, {})
+    for d, v in air.items():
+        log.setdefault(d, {}).update({k: x for k, x in v.items() if x is not None})
+    for d, v in station.items():
+        log.setdefault(d, {})["station"] = v
+    save_if_changed(PRECIP, {d: v for d, v in sorted(log.items())[-400:] if v})
+
+
+def was_wet(p, low):
+    """Did it rain or snow (0.01" or more) at your place that day? None = can't tell yet."""
+    mine, air = p.get("station"), p.get("air")
+    if (mine or 0) >= 0.01:
+        return True
+    warm = low is not None and low > 36          # no snow for the station to miss
+    if mine is not None and warm:
+        return False
+    if (air or 0) >= 0.01 or (p.get("snow") or 0) >= 0.1:
+        return True
+    return False if air is not None else None
+
+
 def verify_table(today, keep=365, off=()):
     """Day-by-day list for the panel: actual high/low + each source's next-day forecast. Sources
     switched off are left out (their saved history is kept for when they come back)."""
     arc = load_json(FORECASTS, {})
     act = load_json(ACTUALS, {})
+    precip = load_json(PRECIP, {})
     rows = []
     for date in sorted(act, reverse=True)[:keep]:
         if date >= today:
@@ -888,7 +951,9 @@ def verify_table(today, keep=365, off=()):
         fc = {src: v["1"] for src, v in saved.items() if "1" in v}
         # the same day's forecasts made 2-5 days before, for accuracy further ahead
         ahead = {L: {src: v[L] for src, v in saved.items() if L in v} for L in ("2", "3", "4", "5")}
-        rows.append({"date": date, "actual": act[date], "fc": fc, "ahead": {L: f for L, f in ahead.items() if f}})
+        p = precip.get(date) or {}
+        rows.append({"date": date, "actual": act[date], "fc": fc, "ahead": {L: f for L, f in ahead.items() if f},
+                     "precip": {**p, "wet": was_wet(p, act[date].get("day_lo"))}})
     return rows
 
 
@@ -1378,6 +1443,7 @@ SOURCES = [
     ("models", src_openmeteo_models, None, 60, None),
     ("Air quality", src_air, None, 30, None),
     ("Accuracy history", src_backfill, None, 360, None),
+    ("Rain and snow record", src_precip, None, 180, None),
     ("Past forecasts", src_past_forecast, None, 60, None),
     ("Normals", src_normals, None, 1440, None),
     ("Seasonal outlook", src_seasonal, None, 360, None),
@@ -1822,6 +1888,16 @@ def fetch(force=False):
         record_actuals({d: {"lo": lo, "how": "WeatherDial log"} for d, lo in measured_nights(
                             [r[:2] for r in load_json(DATA / "hist_log.json", [])], clock).items()
                         if (act.get(d) or {}).get("how") == "WeatherDial log"})
+
+        rained = {}
+        t_at = (status.get("Your Tempest") or {}).get("fetched")
+        if t_at and (tem.get("now") or {}).get("rain_yesterday") is not None:      # "yesterday" when it was downloaded
+            rained[day_shift(clock.day(clock.from_epoch(t_at)), -1)] = round(float(tem["now"]["rain_yesterday"]), 2)
+        # no cloud total: WeatherDial's own log may have missed hours, so it only counts as proof of rain
+        for d, v in load_json(DATA / "rain_days.json", {}).items():
+            if d < today and v >= 0.01:
+                rained[d] = max(v, rained.get(d, 0))
+        record_precip((results.get("Rain and snow record") or {}).get("precip") or {}, rained)
 
     # Optional AccuWeather extras: shown only when available (and MinuteCast only while fresh).
     mc = (results.get("AccuWeather MinuteCast") or {}).get("minutecast")

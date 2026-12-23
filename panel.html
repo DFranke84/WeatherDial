@@ -383,6 +383,95 @@ function rainTip(n) {
   return lines.join("\n");
 }
 
+// ---- Sun and moon details, worked out here from the date and place (NOAA's sun formulas, Meeus'
+// moon formulas), so nothing is downloaded for them.
+const RAD = Math.PI / 180, sinD = x => Math.sin(x * RAD), cosD = x => Math.cos(x * RAD);
+function sunAt(ms) {              // the sun's declination (degrees) and the equation of time (minutes)
+  const T = (ms / 864e5 + 2440587.5 - 2451545) / 36525;
+  const L = 280.46646 + 36000.76983 * T, M = 357.52911 + 35999.05029 * T, e = 0.016708634 - 0.000042037 * T;
+  const C = (1.914602 - 0.004817 * T) * sinD(M) + 0.019993 * sinD(2 * M) + 0.000289 * sinD(3 * M);
+  const om = 125.04 - 1934.136 * T, lam = L + C - 0.00569 - 0.00478 * sinD(om), eps = 23.439291 - 0.0130042 * T + 0.00256 * cosD(om);
+  const y = Math.tan(eps / 2 * RAD) ** 2;
+  return { dec: Math.asin(sinD(eps) * sinD(lam)) / RAD,
+    eot: 4 / RAD * (y * sinD(2 * L) - 2 * e * sinD(M) + 4 * e * y * sinD(M) * cosD(2 * L) - y * y / 2 * sinD(4 * L) - 1.25 * e * e * sinD(2 * M)) };
+}
+// Rise and set (ms) `add` days after the day of `date`; alt -0.833 = sunrise/sunset, -6 = first/last light.
+// len = ms between them: 0 if the sun stays down all day, 24 h if it stays up.
+function sunDay(date, add, lat, lon, alt = -0.833) {
+  const mid = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate() + add, 12) - lon * 24e4;
+  const ev = side => {
+    let t = mid;
+    for (let i = 0; i < 4; i++) {
+      const s = sunAt(t), c = (sinD(alt) - sinD(lat) * sinD(s.dec)) / (cosD(lat) * cosD(s.dec));
+      if (Math.abs(c) > 1) return c > 1 ? "down" : "up";
+      t = mid - s.eot * 6e4 + side * Math.acos(c) / RAD * 24e4;
+    }
+    return t;
+  };
+  const rise = ev(-1), set = ev(1), ok = typeof rise === "number" && typeof set === "number";
+  return { noon: mid - sunAt(mid).eot * 6e4, rise: ok ? rise : null, set: ok ? set : null,
+           len: ok ? set - rise : rise === "up" || set === "up" ? 864e5 : 0 };
+}
+function moonLit(ms) {            // % of the moon's face that is lit
+  const T = (ms / 864e5 + 2440587.5 - 2451545) / 36525;
+  const d = 297.8501921 + 445267.1114034 * T, m = 357.5291092 + 35999.0502909 * T, mm = 134.9633964 + 477198.8675055 * T;
+  const i = 180 - d - 6.289 * sinD(mm) + 2.1 * sinD(m) - 1.274 * sinD(2 * d - mm) - 0.658 * sinD(2 * d) - 0.214 * sinD(2 * mm) - 0.11 * sinD(d);
+  return Math.round((1 + cosD(i)) * 50);
+}
+function nextMoon(ms, full) {     // the next new or full moon after ms
+  for (let k = Math.floor((ms / 864e5 + 2440587.5 - 2451550.09766) / 29.530588861) - 1 + (full ? 0.5 : 0); ; k++) {
+    const T = k / 1236.85, E = 1 - 0.002516 * T, F = 160.7108 + 390.67050284 * k, om = 124.7746 - 1.56375588 * k;
+    const m = 2.5534 + 29.1053567 * k, mm = 201.5643 + 385.81693528 * k;
+    const c = (full ? [-0.40614, 0.17302, 0.01614, 0.01043, 0.00734, -0.00515, 0.00209] : [-0.4072, 0.17241, 0.01608, 0.01039, 0.00739, -0.00514, 0.00208]);
+    const jd = 2451550.09766 + 29.530588861 * k + 0.00015437 * T * T + c[0] * sinD(mm) + c[1] * E * sinD(m) + c[2] * sinD(2 * mm) + c[3] * sinD(2 * F)
+      + c[4] * E * sinD(mm - m) + c[5] * E * sinD(mm + m) + c[6] * E * E * sinD(2 * m) - 0.00111 * sinD(mm - 2 * F) - 0.00057 * sinD(mm + 2 * F)
+      + 0.00056 * E * sinD(2 * mm + m) - 0.00042 * sinD(3 * mm) + 0.00042 * E * sinD(m + 2 * F) + 0.00038 * E * sinD(m - 2 * F)
+      - 0.00024 * E * sinD(2 * mm - m) - 0.00017 * sinD(om);
+    const t = (jd - 2440587.5) * 864e5 - 69e3;       // (dynamical time runs about 69 s ahead of the clock)
+    if (t > ms) return t;
+  }
+}
+const dayLen = ms => { const m = Math.round(ms / 6e4); return `${Math.floor(m / 60)} h ${m % 60} min`; };
+const lenDiff = ms => {           // "+42 min", "+1 h 5 min", "-12 sec"
+  const s = Math.round(Math.abs(ms) / 1000), m = Math.round(s / 60), sign = ms < 0 ? "−" : "+";
+  return s < 1 ? "no change" : sign + (s < 60 ? `${s} sec` : s < 600 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} sec` : ""}` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`);
+};
+let skyMemo = {};                 // the year ahead is searched once a day, not at every redraw
+function skyTip(sky, moon, lat, lon, now = new Date()) {
+  const at = t => new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const on = add => new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, 12);
+  const date = d => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const S = add => sunDay(now, add, lat, lon), t = S(0), lines = [];
+  if (t.rise) {
+    const tw = sunDay(now, 0, lat, lon, -6);
+    lines.push(`Sunrise ${sky.sunrise ? clock(sky.sunrise) : at(t.rise)} · sunset ${sky.sunset ? clock(sky.sunset) : at(t.set)}`);
+    if (tw.rise) lines.push(`First light ${at(tw.rise)} · last light ${at(tw.set)}`);
+    lines.push(`Sun at its highest: ${at(t.noon)}`);
+  } else lines.push(t.len ? "The sun stays up all day." : "The sun stays down all day.");
+  lines.push(`\nDaylight today: ${dayLen(t.len)} (${lenDiff(t.len - S(-1).len)} from yesterday)`);
+  const m30 = S(30), d30 = m30.len - t.len;
+  lines.push(`\nNext 30 days: you ${d30 < 0 ? "lose" : "gain"} ${lenDiff(d30).replace(/^[+−]/, "")} of daylight`);
+  for (const n of [7, 14, 30]) lines.push(`  ${date(on(n))}: ${dayLen(S(n).len)} (${lenDiff(S(n).len - t.len)})`);
+  if (m30.rise) lines.push(`  On ${date(on(30))} the sun is up ${at(m30.rise)} to ${at(m30.set)}` +
+    (on(30).getTimezoneOffset() !== now.getTimezoneOffset() ? " (clocks will have changed)" : ""));
+  const key = [ymd(now), lat, lon].join();
+  if (skyMemo.key !== key) {
+    let hi = null, lo = null;
+    for (let i = 0; i <= 366; i++) { const l = S(i).len; if (!hi || l > hi[1]) hi = [i, l]; if (!lo || l < lo[1]) lo = [i, l]; }
+    skyMemo = { key, hi, lo };
+  }
+  const { hi, lo } = skyMemo;
+  if (hi[1] - lo[1] > 6e5 && hi[1] < 864e5 && lo[1] > 0) {      // (not near the equator or the poles)
+    const ends = [["Longest day", hi], ["Shortest day", lo]].sort((a, b) => a[1][0] - b[1][0]);
+    lines.push("", ...ends.map(([k, [i, l]]) => `${k}: ${i ? on(i).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "today"}, ${dayLen(l)}`));
+  }
+  const moonDay = ms => { const n = Math.round((new Date(ms).setHours(12, 0, 0, 0) - on(0)) / 864e5);
+    return `${date(ms)}, ${at(ms)} (${n === 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`})`; };
+  const next = [["Full moon", nextMoon(+now, true)], ["New moon", nextMoon(+now, false)]].sort((a, b) => a[1] - b[1]);
+  lines.push(`\nMoon: ${moon.name.toLowerCase()}, ${moonLit(+now)}% lit`, ...next.map(([k, ms]) => `${k}: ${moonDay(ms)}`));
+  return lines.join("\n");
+}
+
 // ---------------------------------------------------------------- render
 // Which weather alerts are open. The panel redraws every 15 s, so this is remembered here: an alert
 // stays open until you click it again. Known by name (+ a count if two share one), because the NWS
@@ -440,7 +529,8 @@ function render() {
     ["Rain today", `${n.rain_today != null ? n.rain_today.toFixed(2) + '"' : "–"} <small>${n.rain_rate ? "falling now" : ""}</small>`, "",
      rainTip(n)],
     ["UV / sun", `${n.uv ?? sky.uv ?? "–"} <small>${n.solar != null ? Math.round(n.solar) + " W/m²" : ""}</small>`, "extra"],
-    ["Sun · moon", `<small>↑</small>${hm(sky.sunrise)} <small>↓</small>${hm(sky.sunset)} <small title="${D.sky.moon.name}, ${D.sky.moon.illum}% lit">${moonGlyph(D.sky.moon.phase)}</small>`, "extra"],
+    ["Sun · moon", `<small>↑</small>${hm(sky.sunrise)} <small>↓</small>${hm(sky.sunset)} <small>${moonGlyph(D.sky.moon.phase)}</small>`, "extra",
+     skyTip(sky, D.sky.moon, L.lat, L.lon)],
     ["Air quality", `<span style="color:${aq[1]}">${D.air?.us_aqi ?? "–"}</span> <small>${aq[0]}</small>`, "extra"],
     ["Lightning", strikes, "extra"],
   ];
@@ -655,7 +745,7 @@ function renderDaily() {
       ${vcDetail(d)}${fl.lines.map(l => `<p style="color:var(--fair)">⚠ ${esc(l)}</p>`).join("")}
       ${dd.sunrise ? `<p>Sunrise ${clock(dd.sunrise)} · sunset ${clock(dd.sunset)} · UV ${dd.uv ?? "–"}${dd.snow ? ` · snow ${dd.snow.toFixed(1)}"` : ""}${dd.precip ? ` · precip ${dd.precip.toFixed(2)}"` : ""} · gusts ${f0(dd.gust)} mph</p>` : ""}
       <table>${srcRows}</table></div>`;
-  }).join("") + `<p style="color:var(--faint);font-size:11px;margin:8px 0 0">High/low = ${W ? "average of the best-rated half of the sources that reach each day, the more accurate ones counting more (switch on the Compare tab)" : "average of all sources"}. Thin marks = the coldest low and warmest high any source predicts. Dot = how well the sources agree (green good, yellow fair, red they disagree). Click a day for details.</p>`;
+  }).join("") + `<p style="color:var(--faint);font-size:11px;margin:8px 0 0">High/low = ${W ? "average of the best-rated half of the sources that reach each day, the more accurate ones counting more (switch on the Compare tab)" : "average of all sources"}. % = chance of rain or snow, the average of all sources${RW[1] ? ", the better-scoring ones counting more" : ""}. Thin marks = the coldest low and warmest high any source predicts. Dot = how well the sources agree (green good, yellow fair, red they disagree). Click a day for details.</p>`;
 }
 // ---------------------------------------------------------------- month calendar
 // Forecast days (the same averages as 16-Day) on a calendar, and for past days what your station
@@ -884,6 +974,7 @@ function applyWeights() {
       if (a != null) d[k] = Math.round(a);
     }
   });
+  applyRain();
   hourlyLine();
   for (const h of D.hourly) {      // feels-like moves with the line (it came from the model's own temperature)
     if (h.feels_raw === undefined) h.feels_raw = h.feels;
@@ -961,13 +1052,140 @@ const WEIGHT_EXPLAIN = "On: each day's high and low (and each hour of the line) 
   "Those sources are averaged with the more accurate ones counting more: weight = 1 ÷ (its average miss)², " +
   "kept between ⅓ and 3 times a typical source's weight. Sources with less than 7 days of history rank and count as typical.\n" +
   "Off: every source is used and counts the same.";
+// ---- Chances of rain and snow. Each source's chance is checked against whether it did rain or snow
+// (r.precip.wet): the miss is 100 - chance on a wet day, the chance itself on a dry one. The score is
+// the root mean square of those misses (the square root of the Brier score, the standard way to score
+// chances): it can't be improved by exaggerating or by always playing safe.
+let accWhat = "temp";                         // what Compare shows: "temp" or "rain" (remembered)
+const RAIN_DAYS = 14, RAIN_EACH = 3, RAIN_SPAN = 90;   // needed before a score counts; days looked back on for the forecast
+const rms = a => Math.sqrt(a.reduce((t, x) => t + x * x, 0) / a.length);
+const rainFc = (r, L) => (L === 1 ? r.fc : r.ahead?.[L]) || {};
+function rainAccuracy(lead = accLead, rows = (D.verify || []).slice(0, accDays)) {
+  const by = {}, avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  let days = 0, wetDays = 0;
+  for (const r of rows) {
+    const wet = r.precip?.wet, fc = Object.entries(rainFc(r, lead)).filter(([, f]) => f.pop != null);
+    if (wet == null || !fc.length) continue;
+    days++; if (wet) wetDays++;
+    for (const [s, f] of fc) { const p = by[s] ??= { wet: [], dry: [] }; p[wet ? "wet" : "dry"].push(f.pop); }
+  }
+  for (const [s, p] of Object.entries(by))
+    by[s] = { n: p.wet.length + p.dry.length, nWet: p.wet.length, nDry: p.dry.length, onWet: avg(p.wet), onDry: avg(p.dry),
+              miss: rms([...p.wet.map(v => 100 - v), ...p.dry]) };
+  const ok = a => a.n >= RAIN_DAYS && a.nWet >= RAIN_EACH && a.nDry >= RAIN_EACH;
+  const ranked = Object.entries(by).filter(([, a]) => ok(a)).sort((a, b) => a[1].miss - b[1].miss);
+  ranked.forEach(([s], i) => { by[s].rank = i + 1; by[s].of = ranked.length; });
+  return { by, days, wetDays, lead };
+}
+// Weights for averaging the chances: 1 / miss². A few weeks of rain scores are partly luck, so every
+// score is first pulled toward the typical one (as if 15 typical days came on top), and all sources are
+// kept in the average. null = fewer than 3 sources scored: they all count the same.
+function rainWeights(A) {
+  const sc = Object.entries(A.by).filter(([, a]) => a.rank);
+  if (sc.length < 3) return null;
+  const sq = sc.map(([, a]) => a.miss ** 2).sort((a, b) => a - b), typ = Math.max(25, sq[Math.floor(sq.length / 2)]);
+  const out = { _typical: 1 / typ };
+  for (const [s, a] of sc) out[s] = Math.max(1 / typ / 3, Math.min(3 / typ, (a.n + 15) / (a.n * a.miss ** 2 + 15 * typ)));
+  return out;
+}
+function rainAvg(pairs, w) {                  // [[source, chance]] -> the (weighted) average chance
+  let sum = 0, tot = 0;
+  for (const [s, v] of pairs) { const x = w ? w[s] ?? w._typical : 1; sum += v * x; tot += x; }
+  return tot ? sum / tot : null;
+}
+let RW = {};                                  // {range: weights or null}
+function applyRain() {
+  const rows = (D.verify || []).slice(0, Math.max(accDays, RAIN_SPAN));
+  for (const L of LEADS) RW[L] = weighted ? rainWeights(rainAccuracy(L, rows)) || (L > 1 ? RW[L - 1] : null) : null;
+  D.days.forEach((d, i) => {
+    if (d.pop_simple === undefined) d.pop_simple = d.pop;
+    const have = Object.entries(d.by).filter(([, v]) => v.pop != null).map(([s, v]) => [s, v.pop]), w = RW[leadOfDay(i)];
+    d.pop = w && have.length ? Math.round(rainAvg(have, w)) : d.pop_simple;
+  });
+}
+// The scoreboard for the chances: like scoreboard(), WeatherDial's own score is a replay that only
+// uses what was known when each forecast was made.
+let rainMemo = { key: "", board: null };
+function rainBoard() {
+  const V = D.verify || [], span = Math.max(accDays, RAIN_SPAN), out = [], key = [accDays, weighted, JSON.stringify(V)].join("|");
+  if (rainMemo.key === key) return rainMemo.board;
+  for (const L of LEADS) {
+    const own = [];
+    for (const r of V.slice(0, accDays)) {
+      const have = Object.entries(rainFc(r, L)).filter(([, f]) => f.pop != null).map(([s, f]) => [s, f.pop]);
+      if (r.precip?.wet == null || have.length < 3) continue;
+      const made = new Date(r.date + "T12:00"); made.setDate(made.getDate() - L);
+      const w = weighted ? rainWeights(rainAccuracy(L, V.filter(p => p.date < ymd(made)).slice(0, span))) : null;
+      own.push([r.date, (r.precip.wet ? 100 : 0) - rainAvg(have, w)]);
+    }
+    const A = rainAccuracy(L), list = Object.entries(A.by).filter(([, a]) => a.rank && a.n >= own.length * BOARD_SHARE).map(([s, a]) => {
+      const on = new Set(V.slice(0, accDays).filter(r => r.precip?.wet != null && rainFc(r, L)[s]?.pop != null).map(r => r.date));
+      const mine = own.filter(([d]) => on.has(d)).map(x => x[1]);
+      return { s, n: a.n, miss: a.miss, wd: mine.length ? rms(mine) : null };
+    }).filter(x => x.wd != null).sort((a, b) => a.miss - b.miss);
+    out.push({ L, A, list });
+  }
+  rainMemo = { key, board: out };
+  return out;
+}
+const RAIN_EXPLAIN = "How good each source's chance of rain or snow is. Each day's chance is checked against whether it did rain or snow " +
+  "(0.01\" or more), midnight to midnight.\n" +
+  "On a wet day a chance of 80% misses by 20; on a dry day it misses by 80. ±35 = a typical miss of 35 points; big misses weigh extra. " +
+  "Lower is better, and always saying 50% scores ±50.\n" +
+  "Rain comes from your own station. A Tempest misses most snow, so on cold days the nearest airport's official record counts too.\n" +
+  `A source is scored after ${RAIN_DAYS} days with at least ${RAIN_EACH} wet and ${RAIN_EACH} dry ones.\n` +
+  "Colour = rank among the sources: green best, red worst.";
+const RAIN_WEIGHT = "On: the sources whose chances have been better count more in the daily chance of rain or snow (up to 3 times a typical one, " +
+  `scored over the last ${RAIN_SPAN} days or more, at the matching number of days ahead). All sources stay in, because a few weeks of rain scores are partly luck.\n` +
+  "Until at least 3 sources are scored, they all count the same.\nOff: they always all count the same.\nThis is the same switch as for the temperatures.";
+function rainBadge(s, A) {
+  const a = A.by[s], reach = D.days.slice(0, LEADS.length + 1).reduce((m, d, i) => d.by[s]?.pop != null ? i : m, 0);
+  if (!a?.rank) {
+    if (reach < accLead) return `<span class="acc none" title="${esc(`${s} gives no chance of rain or snow ${accLead} day${accLead === 1 ? "" : "s"} ahead.`)}">n/a</span>`;
+    const n = a?.n || 0;
+    return `<span class="acc none" title="${esc(`${s}: ${n} day${n === 1 ? "" : "s"} scored so far (${a?.nWet || 0} wet, ${a?.nDry || 0} dry).\nNeeds ${RAIN_DAYS} days with at least ${RAIN_EACH} wet and ${RAIN_EACH} dry ones in the period you picked. It fills in by itself.`)}">${n}/${RAIN_DAYS} d</span>`;
+  }
+  const g = a.of > 1 ? 5 - 4 * (a.rank - 1) / (a.of - 1) : 5;
+  return `<span class="acc" style="background:${goodCol(Math.round(g))}" title="${esc(`${s}: chance given ${aheadTxt(A.lead)}, last ${accDays} days (${a.n} days scored)\n` +
+    `On the ${a.nWet} days with rain or snow it had said ${Math.round(a.onWet)}% on average.\nOn the ${a.nDry} dry days it had said ${Math.round(a.onDry)}% on average.\n` +
+    `Typical miss ${Math.round(a.miss)} points. Ranks #${a.rank} of ${a.of}. Lower is better.`)}">±${Math.round(a.miss)}</span>`;
+}
+function rainCompare(days, srcs) {
+  const B = rainBoard(), A = rainAccuracy(), any = B.some(r => r.list.length), dim = "color:var(--dim)", win = "color:var(--good);font-weight:600";
+  let h = `<h4 title="${esc(RAIN_EXPLAIN)}">Best source for rain and snow ⓘ</h4>`;
+  if (!any) {
+    const a1 = B[0].A;
+    h += `<p style="${dim};font-size:12px;margin:2px 0 8px">${a1.days ? `Scoring has started: ${a1.days} day${a1.days === 1 ? "" : "s"} so far, ${a1.wetDays} with rain or snow.` : "Scoring has just started. Tomorrow is the first day it can check, so the first result comes in the day after."} ` +
+      `Scores show after ${RAIN_DAYS} days with at least ${RAIN_EACH} wet and ${RAIN_EACH} dry ones. Until then every source counts the same.</p>`;
+  } else {
+    h += `<table class="cmp board"><tr><th>Forecast made</th><th>Best source</th><th>Next best</th><th>WeatherDial</th><th>Days</th></tr>`;
+    for (const { L, list } of B) {
+      const name = aheadTxt(L);
+      if (!list.length) { h += `<tr><td>${name}</td><td colspan="4" style="color:var(--faint)">not enough history yet</td></tr>`; continue; }
+      const [a, b] = list, m = Math.round(a.miss), w = Math.round(a.wd);
+      h += `<tr title="${esc(`Chances given ${name}, ranked:\n` + list.map((x, i) => `${i + 1}. ${x.s} ±${Math.round(x.miss)} (${x.n} days)`).join("\n") + `\n\nWeatherDial on the best source's ${a.n} days: ±${w}.`)}"><td>${name}</td>
+        <td style="${m <= w ? win : ""}">${esc(a.s)} ±${m}</td><td style="${dim}">${b ? `${esc(b.s)} ±${Math.round(b.miss)}` : "–"}</td><td style="${w <= m ? win : ""}">±${w}</td><td style="${dim}">${a.n}</td></tr>`;
+    }
+    h += `</table>`;
+  }
+  h += `<h4>Chance of rain or snow by source</h4><table class="cmp"><tr><th></th><th title="${esc(RAIN_EXPLAIN)}">Score ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
+  h += srcs.map(s => `<tr><td>${esc(s)}</td><td>${rainBadge(s, A)}</td>${days.map((d, i) => { const v = d.by[s];
+    if (v?.pop == null) return `<td style="color:var(--faint)" title="${esc(`${s} gives no chance for this day`)}">–</td>`;
+    const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nChance of rain or snow ${v.pop}% (average ${d.pop}%)` + (v.precip ? `\nAmount ${v.precip.toFixed(2)}"` : "") + (v.snow ? `\nSnow ${v.snow.toFixed(1)}"` : "") + (v.text ? "\n" + v.text : "");
+    return `<td title="${esc(tip)}" class="${v.pop - d.pop >= 25 ? "dev-lo" : v.pop - d.pop <= -25 ? "dev-hi" : ""}">${v.pop}%</td>`; }).join("")}</tr>`).join("");
+  h += `<tr class="cons"><td title="${esc(weighted ? RAIN_WEIGHT : "Every source counts the same.")}">${RW[1] ? "Weighted avg ⓘ" : "Average"}</td><td></td>${days.map((d, i) =>
+    `<td title="${esc(RW[leadOfDay(i)] ? `Average of ${d.pop_n} sources, the better-scoring ones counting more: ${d.pop}%.\nPlain average: ${d.pop_simple}%.` : `Average of ${d.pop_n} sources, all counting the same: ${d.pop}%`)}">${d.pop ?? "–"}${d.pop != null ? "%" : ""}</td>`).join("")}</tr></table>`;
+  return h + `<p style="${dim};font-size:11px;margin-top:6px"><span class="dev-lo">Blue</span> = 25 points or more <b>above</b> the average that day; <span class="dev-hi">red</span> = 25 or more <b>below</b>. Hover over a cell for details.</p>`;
+}
 function accSelector(A) {
-  return `<div class="accbar"><span title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ over the last
+  const rain = accWhat === "rain", R = rain ? rainAccuracy() : null;
+  return `<div class="accbar"><span class="seg accwhat"><span data-w="temp" class="${rain ? "" : "on"}">Temperature</span><span data-w="rain" class="${rain ? "on" : ""}">Rain & snow</span></span><br>
+    <span title="${esc(rain ? RAIN_EXPLAIN : ACC_EXPLAIN)}">Accuracy ⓘ over the last
     <select class="accsel">${ACC_CHOICES.map(n => `<option value="${n}" ${n === accDays ? "selected" : ""}>${n}</option>`).join("")}</select>
     days,
     <select class="leadsel" title="${esc("How far ahead the scored forecasts were made: 1 = the day before, 5 = five days before. The forecast always uses the matching range for each day; this only changes the scores shown.")}">${LEADS.map(n => `<option value="${n}" ${n === accLead ? "selected" : ""}>${n}</option>`).join("")}</select>
-    day${accLead === 1 ? "" : "s"} ahead</span> <small>(${A.days} day${A.days === 1 ? "" : "s"} of your station's highs and lows so far)</small>
-    <label class="wtog" title="${esc(WEIGHT_EXPLAIN)}"><input type="checkbox" class="wchk" ${weighted ? "checked" : ""}> Use the best-rated sources ⓘ</label></div>`;
+    day${accLead === 1 ? "" : "s"} ahead</span> <small>${rain ? `(${R.days} day${R.days === 1 ? "" : "s"} scored, ${R.wetDays} with rain or snow)` : `(${A.days} day${A.days === 1 ? "" : "s"} of your station's highs and lows so far)`}</small>
+    <label class="wtog" title="${esc(rain ? RAIN_WEIGHT : WEIGHT_EXPLAIN)}"><input type="checkbox" class="wchk" ${weighted ? "checked" : ""}> Use the best-rated sources ⓘ</label></div>`;
 }
 document.addEventListener("change", e => {
   const t = e.target;
@@ -976,6 +1194,10 @@ document.addEventListener("change", e => {
   else if (t.classList.contains("wchk")) { weighted = t.checked; app()?.remember("weighted", weighted); }
   else return;
   applyWeights(); render();
+});
+document.addEventListener("click", e => {
+  const w = e.target.closest?.(".accwhat [data-w]")?.dataset.w;
+  if (w && w !== accWhat) { accWhat = w; app()?.remember("acc_what", w); renderCompare(); renderSources(); }
 });
 
 // How far each source's forecast for yesterday (made the day before) was from what your station
@@ -1072,7 +1294,10 @@ function renderCompare() {
   const cell = (d, s, i) => { const v = d.by[s], out = W && d.used && !d.used.hi.includes(s); if (!v || (v.hi == null && v.lo == null)) return `<td style="color:var(--faint)" title="${s} has no forecast for this day">–</td>`;
     const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nHigh ${vs(v.hi, d.hi)}\nLow ${vs(v.lo, d.lo)}${yTxt(v)}${v.pop != null ? "\nChance of rain/snow " + v.pop + "%" : ""}${v.text ? "\n" + v.text : ""}` + (out ? "\nNot among the best-rated sources for this day, so not in its average (dimmed)." : "");
     return `<td title="${esc(tip)}"${out ? ' style="opacity:.4"' : ""}><span class="${dev(v.hi, d.hi)}">${f0(v.hi)}</span><span style="color:var(--faint)">/</span><span class="${dev(v.lo, d.lo)}">${f0(v.lo)}</span></td>`; };
-  let h = `${accSelector(A)}${boardHtml()}<h4>Highs / lows by source</h4><table class="cmp"><tr><th></th><th title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
+  let h = accSelector(A);
+  if (accWhat === "rain") h += rainCompare(days, srcs);
+  else {
+  h += `${boardHtml()}<h4>Highs / lows by source</h4><table class="cmp"><tr><th></th><th title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
   h += srcs.map(s => `<tr>${nameCell(s)}<td>${accBadge(s, A)}</td>${days.map((d, i) => cell(d, s, i)).join("")}</tr>`).join("");
   const avgTip = d => W
     ? `Average of ${usedTxt(d.used.hi, d.avail.hi)}, ranked by their accuracy ${d.lead} day${d.lead === 1 ? "" : "s"} ahead, the more accurate ones counting more: high ${f0(d.hi)}°, low ${f0(d.lo)}°.\nPlain average of every source would be ${f0(d.hi_simple)}° / ${f0(d.lo_simple)}°.`
@@ -1080,6 +1305,7 @@ function renderCompare() {
   h += `<tr class="cons"><td title="${esc(W ? WEIGHT_EXPLAIN : "Every source counts the same.")}">${W ? "Best-rated avg ⓘ" : "Average"}</td><td></td>${days.map(d => `<td title="${esc(avgTip(d))}">${f0(d.hi)}/${f0(d.lo)}</td>`).join("")}</tr>`;
   h += `<tr><td style="color:var(--dim)">Spread (highs)</td><td></td>${days.map(d => `<td style="color:var(--dim)" title="Warmest high ${d.hi_max}° minus coldest high ${d.hi_min}°. Bigger = the sources disagree more.">${d.hi_max - d.hi_min}°</td>`).join("")}</tr></table>`;
   h += `<p style="color:var(--dim);font-size:11px;margin-top:6px">Each cell is <b>high/overnight low</b>. <span class="dev-hi">Red</span> = 4° or more <b>warmer</b> than the average of all sources that day; <span class="dev-lo">blue</span> = 4° or more <b>colder</b>. White = within 4°. Hover over a cell for details.${Y?.best.length ? ` <span class="best">Purple name</span> = closest forecast for yesterday.` : ""}</p>`;
+  }
   h += `<h4>Right now</h4><table class="cmp"><tr><th>Reading</th><th>Temp</th><th>Wind</th><th>Humidity</th><th>Pressure</th></tr>` +
     D.readings.map(r => `<tr><td>${esc(r.station)}</td><td>${f0(r.temp)}°</td><td>${f0(r.wind)} ${compass(r.dir)}</td><td>${f0(r.rh)}%</td><td>${r.pressure ? (+r.pressure).toFixed(2) : "–"}</td></tr>`).join("") + `</table>`;
   $("t-compare").innerHTML = h;
@@ -1109,7 +1335,7 @@ document.addEventListener("click", async e => {
 });
 // Every source's tooltip on the Sources tab: where it comes from, what it's used for, what happens when it's off.
 const srcTip = (from, used, off) => `From: ${from}\nUsed for: ${used}\nIf off: ${off}`;
-const fcTip = (from, extra = "", off = "") => srcTip(from, "the daily highs and lows and the hourly line (counted when it's among the best-rated sources), and its row on Compare." + extra,
+const fcTip = (from, extra = "", off = "") => srcTip(from, "the daily highs and lows and the hourly line (counted when it's among the best-rated sources), the daily chance of rain or snow, and its row on Compare." + extra,
   "it's left out of the forecast, Compare and the accuracy scores." + off);
 const modelTip = who => fcTip(`${who}, downloaded through Open-Meteo. Free, no key.`, "", " The five global models arrive in one download, which stops only when all five are off.");
 const SRC_WHAT = {
@@ -1124,6 +1350,9 @@ const SRC_WHAT = {
   "Accuracy history": srcTip("Open-Meteo's archive of past forecasts, plus your Tempest's measured highs and lows from the Tempest cloud. Free.",
     "filling in past days for the accuracy scores (the ± badges), which decide which sources are best-rated and how much each one counts.",
     "scores grow only from what WeatherDial saves each day from now on. Nothing already saved is lost."),
+  "Rain and snow record": srcTip("the nearest airport's official daily rain and snow, from the NOAA-supported climate data service ACIS (rcc-acis.org). Free, no key.",
+    "checking each source's chance of rain or snow against what fell, on cold days when a Tempest can miss snow. Those scores decide how much each source counts in the daily chance.",
+    "days are scored from your own station's rain only on days too warm for snow, plus any day it measured rain."),
   "Past forecasts": srcTip("Open-Meteo's archive of past forecasts. Free, no key.",
     "the dotted 'forecast a day ahead' line on the Gauges temperature graph, for hours when WeatherDial wasn't running to save its own.",
     "the dotted line has gaps for those hours. The forecast isn't affected."),
@@ -1135,7 +1364,7 @@ const SRC_WHAT = {
   "Tempest (live, local)": srcTip("your own station over your home network, either from the Tempest hub or through Weather Display. No internet needed.",
     "the current conditions and gauges, updated every few seconds, and the start of the hourly line.", "readings come from the Tempest cloud instead, else the nearest airport."),
   "Your Tempest": srcTip("the Tempest cloud (tempestwx.com), with your token.",
-    "Tempest's own forecast, yesterday's, this month's and this year's rain, lightning, the 72-hour graphs, and the measured highs and lows that every forecast is scored against.",
+    "Tempest's own forecast, yesterday's, this month's and this year's rain, lightning, the 72-hour graphs, and the measured highs, lows and rain that every forecast is scored against.",
     "all of that stops updating."),
   "Weather.com": fcTip("The Weather Company, with the free key for Weather Underground station owners. 5 days, no hourly."),
   "AccuWeather": fcTip("AccuWeather, with your key. How many days and hours depends on your plan."),
@@ -1153,7 +1382,7 @@ const SRC_WHAT = {
   "DWD ICON (Germany)": modelTip("the German weather service's global model"), "GEM (Canada)": modelTip("the Canadian weather service's global model"),
   "UK Met Office": modelTip("the UK Met Office's global model") };
 function renderSources() {
-  const S = D.sources, A = accuracy();
+  const S = D.sources, A = accuracy(), R = accWhat === "rain" ? rainAccuracy() : null;
   const forecasts = new Set(D.days.flatMap(d => Object.keys(d.by)));   // sources that make forecasts
   $("t-sources").innerHTML = accSelector(A) + Object.entries(S).map(([k, s]) => {
     const col = s.state === "ok" ? "var(--good)" : ["no key", "off"].includes(s.state) ? "var(--faint)" : s.state === "stale" ? "var(--fair)" : "var(--bad)";
@@ -1164,7 +1393,7 @@ function renderSources() {
       : esc(s.error || s.state) + (s.retry ? ` · tries again ${hm(new Date(s.retry * 1000).toISOString())}` : "");
     const sw = k === "Open-Meteo" ? `<button class="sw on" disabled aria-label="Open-Meteo" title="${esc(SRC_WHAT[k])}"></button>` : s.switch && s.state !== "no key" ? `<button class="sw ${isOn ? "on" : ""}" data-src="${esc(k)}" role="switch" aria-checked="${isOn}" aria-label="${esc(k)}" title="${esc(isOn
       ? `On. Click to switch ${k} off: WeatherDial stops contacting it and stops using its data.` : `Off: WeatherDial doesn't contact ${k}. Click to switch it on again.`)}"></button>` : "";
-    return `<div class="src ${isOn ? "" : "off"}"><div class="dot" style="background:${isOn ? col : "var(--faint)"}"></div><div${SRC_WHAT[k] ? ` title="${esc(SRC_WHAT[k])}"` : ""}>${k}${s.keyed ? ' <small style="color:var(--faint)">(key)</small>' : ""}${SRC_WHAT[k] ? ' <small style="color:var(--faint)">ⓘ</small>' : ""}</div><div class="note">${note}</div><div>${forecasts.has(k) && isOn ? accBadge(k, A) : ""}</div>${sw || "<div></div>"}</div>`;
+    return `<div class="src ${isOn ? "" : "off"}"><div class="dot" style="background:${isOn ? col : "var(--faint)"}"></div><div${SRC_WHAT[k] ? ` title="${esc(SRC_WHAT[k])}"` : ""}>${k}${s.keyed ? ' <small style="color:var(--faint)">(key)</small>' : ""}${SRC_WHAT[k] ? ' <small style="color:var(--faint)">ⓘ</small>' : ""}</div><div class="note">${note}</div><div>${forecasts.has(k) && isOn ? (R ? rainBadge(k, R) : accBadge(k, A)) : ""}</div>${sw || "<div></div>"}</div>`;
   }).join("") + `<p style="color:var(--faint);font-size:11px">The switches turn a source off or on. Off = not contacted and not used; its key and past scores are kept. Hover a name to see where it comes from and what it's used for. To add or change a key: right-click the panel → <b>Edit API keys…</b>, paste it, save. It's used from the next refresh. Radar: RainViewer. Map: Esri.</p>` +
     [S["Visual Crossing"]?.state && !["no key", "off"].includes(S["Visual Crossing"].state) ? `Weather Data Provided by <a href="https://www.visualcrossing.com/" target="_blank">Visual Crossing</a>` : "",
      S["Tomorrow.io"]?.state && !["no key", "off"].includes(S["Tomorrow.io"].state) ? `Powered by <a href="https://www.tomorrow.io/" target="_blank">Tomorrow.io</a>` : ""]
@@ -1799,6 +2028,7 @@ window.addEventListener("pywebviewready", async () => {
   setTheme(s.theme || "dark", false);
   if (s.acc_days) accDays = s.acc_days;
   if (LEADS.includes(s.acc_lead)) accLead = s.acc_lead;
+  if (s.acc_what === "rain") accWhat = "rain";
   if (s.weighted === false) weighted = false;
   if (s.gstyle) gStyle = s.gstyle;
   if (s.rpaused) radarPaused = true;
@@ -1827,9 +2057,10 @@ async function load(force) {
 load().then(() => {   // ?tab=daily / ?compact: open that way (used for screenshots)
   if (Q.get("tab")) showTab(Q.get("tab"));
   if (Q.has("compact")) setCompact(true);
-  if (Q.get("acc") || Q.get("lead") || Q.has("simple")) {
+  if (Q.get("acc") || Q.get("lead") || Q.get("what") || Q.has("simple")) {
     if (Q.get("acc")) accDays = +Q.get("acc");
     if (Q.get("lead")) accLead = +Q.get("lead");
+    if (Q.get("what")) accWhat = Q.get("what");
     if (Q.has("simple")) weighted = false;
     applyWeights(); render();
   }

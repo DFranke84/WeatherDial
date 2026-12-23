@@ -15,6 +15,9 @@ forecasters' discussion). Elsewhere everything else still works.
 - **Now:** your own station (Tempest) if you have one, else the nearest official station,
   else the model. Shows wind and gusts, humidity and dew point, pressure and its 3-hour trend,
   rain today, UV and solar, sunrise and sunset, moon, air quality and lightning.
+  - Hover **Sun · moon** for first and last light, how long today's daylight is, how much you
+    gain or lose over the next 7, 14 and 30 days, the longest and shortest day, and the next
+    full and new moon.
   - Under the temperature: the **change over the last hour** (▲ red = warming, ▼ blue =
     cooling) and the feels-like temperature.
   - **Forecast** high for today and low for tonight (the average of the best-rated sources) and **So far**: the
@@ -48,7 +51,7 @@ forecasters' discussion). Elsewhere everything else still works.
   rain or snow, wind and humidity, plus UV and air quality when they matter); it fills the
   rest of the panel and scrolls. The chart grows with the panel too.
 - **16-Day:** the average of the best-rated sources for each day (see below), with a coloured dot for how well they
-  agree. Hover a day's bar for what the bar, its colours and the end ticks mean.
+  agree, and the chance of rain or snow. Hover a day's bar for what the bar, its colours and the end ticks mean.
   With a Visual Crossing key: a blue **ICE** tag on days where freezing rain or ice is
   expected for 3 hours or more (with at least a 50% chance of precipitation), an amber or red
   **⚡** tag when the severe-storm risk is 30 or more out of 100, and a description for days
@@ -67,14 +70,15 @@ forecasters' discussion). Elsewhere everything else still works.
   ECMWF seasonal forecast, 51 runs, about 45 days) leans warmer or colder than normal; no
   arrow means no clear lean. Day-by-day forecasts have little skill beyond about two weeks,
   so these are shown as "what's typical" and "which way it leans", not as a forecast.
-- **Compare:** every source's highs and lows side by side, plus the current readings from
+- **Compare:** every source's highs and lows, or chances of rain and snow, side by side, plus the current readings from
   your station, the nearest airport and the model.
 - **Most accurate source** (top of Compare): the best source overall and for forecasts made
   1 to 5 days ahead, next to WeatherDial's own score on the same days. Hover a row for the
   full ranking.
 - **Accuracy** (Compare and Sources): a badge per source showing how close its forecasts
   have come to what your own station measured, over a period you choose (default 30 days),
-  for forecasts made 1 to 5 days ahead (you pick). See *How accuracy is scored* below.
+  for forecasts made 1 to 5 days ahead (you pick). **Temperature | Rain & snow** at the top
+  switches Compare and the badges to each source's chance of rain or snow. See *How accuracy is scored* below.
 - **Radar:** an animated loop of the last 80 minutes, starting on the newest frame.
   ⏸ Pause / ▶ Play, ◀ ▶ to step one frame at a time, **Latest** to jump to the newest frame
   (pausing is remembered).
@@ -120,6 +124,10 @@ forecasters' discussion). Elsewhere everything else still works.
 |---|---|---|
 | ![Health](docs/screenshots/health.png) | ![Forecaster](docs/screenshots/forecaster.png) | ![Sources](docs/screenshots/sources.png) |
 
+| Compare: rain and snow | Hover Sun · moon |
+|---|---|
+| ![Rain and snow](docs/screenshots/compare-rain.png) | ![Sun and moon](docs/screenshots/sun-moon.png) |
+
 | Compact mode | Without the optional extras |
 |---|---|
 | ![Compact](docs/screenshots/compact.png) | ![No extras](docs/screenshots/no-extras.png) |
@@ -156,6 +164,8 @@ allows them. Without any keys the panel looks like the last picture and still wo
 - **Hover the Wind box** to see today's and yesterday's highest wind and gust and when they
   happened. With the Tempest token this comes from your station's full history; without it,
   from what WeatherDial saw while running (it says so).
+- **Hover Sun · moon** for the daylight you'll gain or lose over the next 30 days, the longest
+  and shortest day, and the next full and new moon.
 - **Hover Rain today** to see yesterday's rain and the totals for this month and this year.
   With the Tempest token they come from your station's own records (complete); without it,
   WeatherDial adds up each day's rain it has seen, and says from which date.
@@ -260,6 +270,7 @@ forecast in the average.
 | National Weather Service (api.weather.gov) | none | Official 7-day and hourly forecast, alerts, nearest station's readings, forecast discussion | `refresh_minutes` |
 | Open-Meteo | none | NOAA GFS, ECMWF, DWD ICON, Canada GEM and UK Met Office models (up to 16 days), air quality, UV, sun times; normals for each date (1991–2020) and the seasonal outlook for the Month calendar | `refresh_minutes`; models hourly, air quality every 30 min, seasonal outlook every 6 h, normals once |
 | Open-Meteo's archives | none | **Accuracy history** (past forecasts of the five models, for the accuracy scores) and **Past forecasts** (the dotted "forecast a day ahead" line on the Gauges graphs, until WeatherDial has saved its own) | every 6 h and every hour |
+| ACIS, the NOAA-supported climate data service (rcc-acis.org) | none | **Rain and snow record**: the nearest airport's official daily rain and snow, for scoring the chances of rain and snow. It's asked for airports in a wide box around you, not for your exact location | every 3 h |
 | RainViewer + Esri map | none | Radar | when you open the Radar tab |
 | Your Tempest hub (home network) | none | Your station live: temperature, humidity, wind, pressure, rain, UV, lightning | every 15 s (the hub sends every 3 s to 1 min) |
 | Weather Display (instead of the hub) | none | The same, read from Weather Display's `sentwurapiddata.txt` | every 15 s |
@@ -283,7 +294,7 @@ MinuteCast and indices after the trial. Hover a source's name to see where it
 comes from, what it's used for and what happens when it's off.
 
 - **NWS (official)** also supplies the weather alerts and their notifications, and **Your
-  Tempest** the highs and lows that forecasts are scored against, so those two ask for a
+  Tempest** the highs, lows and rain that forecasts are scored against, so those two ask for a
   second click.
 - The **five global models** arrive in one free download: switching one off leaves it out of
   the averages, and switching all five off stops the download.
@@ -319,12 +330,16 @@ Underground. Weather Display can do that upload for you.
   hourly forecast its next day's midnight-to-midnight low stands in. After about 6 pm the NWS
   drops today's high, so it's filled from its forecast made yesterday (marked in the tooltips and
   with * in a day's details).
+- **Chance of rain or snow** (each day) = the average of every source's chance. Once enough days
+  are scored, sources whose chances have been better count more (see *Chances of rain and snow*
+  below).
 - **Agreement dot** (16-Day): green when all sources' highs and lows are within 5°, yellow
   within 10°, red when they're further apart. A red dot means the forecast is uncertain.
 - **Thin marks on a 16-Day bar:** the coldest low and the warmest high that any source
   predicts.
-- **Compare colours:** each cell is high/low. A **red** number is 4° or more **warmer** than
-  that day's average; a **blue** one is 4° or more **colder**. White is within 4°.
+- **Compare colours:** each cell is high/overnight low. A **red** number is 4° or more **warmer** than
+  that day's average; a **blue** one is 4° or more **colder**. White is within 4°. In the
+  *Rain & snow* view, blue is a chance 25 points or more above the average, red 25 or more below.
 - **Purple source name** (Compare): the source whose forecast for yesterday, made the day
   before, came closest to the high and low your station measured (ties share it). Hover any
   source's name to see what it said and how far off it was. This is one day only; the
@@ -367,15 +382,32 @@ Underground. Weather Display can do that upload for you.
   does the same for each hour's day.
 - **Getting started:** the five global models' 1-day-ahead scores are filled in at once for the
   last 30 days from Open-Meteo's archive of past runs (2 to 5 days ahead build up as WeatherDial
-  saves them; until a range has 7 days of scores, the nearer range's scores are used). NWS, AccuWeather, Weather.com, Pirate Weather, WeatherAPI
-  and Tempest's forecast don't publish past forecasts, so they start scoring from the day
-  WeatherDial first saves them. Until a source has 3 days, its badge shows how many it has
-  so far.
+  saves them; until a range has 7 days of scores, the nearer range's scores are used). The
+  other sources (NWS, AccuWeather, Weather.com, Pirate Weather, Visual Crossing, WeatherAPI,
+  Tomorrow.io and Tempest's own forecast) start scoring from the day WeatherDial first saves
+  their forecasts.
 - **WeatherDial's own score** (the scoreboard on Compare) is a replay: for each past day, the
   method below is run on the forecasts saved for that day, with the sources rated only on days
   that were already over when those forecasts were made. A source is listed once it has 7 days
   and at least 70% of the replayed days.
 - The history is kept in `data/verify/` (about a year).
+
+**Chances of rain and snow** are scored too (*Rain & snow* at the top of Compare and Sources):
+
+- Each day's chance is checked against whether it did rain or snow (0.01" or more), midnight
+  to midnight. The score is the typical miss in points, with big misses weighing extra (the
+  square root of the Brier score): 80% on a wet day misses by 20, on a dry day by 80. Lower is
+  better; always saying 50% scores ±50.
+- Rain comes from your own station. A Tempest misses most snow, so on days cold enough for snow
+  (low of 36° or less) the nearest airport's official record counts as well.
+- A source is scored after 14 days with at least 3 wet and 3 dry ones. Past chances can't be
+  downloaded, so this starts from the day you first run a version that has it.
+- Once 3 sources are scored, the daily chance on every tab becomes a weighted average: better
+  sources count more (between ⅓ and 3 times a typical one), using the last 90 days (or your
+  period, if longer) at the matching number of days ahead. All sources stay in, and scores
+  from few days are pulled toward the typical one, because a few weeks of rain are partly luck.
+  The *Use the best-rated sources* switch turns this off too.
+- Hourly chances aren't scored; they still follow the NWS.
 
 **Best-rated sources** (on by default; switch: *Use the best-rated sources* on the Compare
 and Sources tabs). Each day's high and low, and each hour of the line, then use only the
@@ -391,7 +423,8 @@ better half of the sources that reach that day, ranked by accuracy at your stati
   as much as a source with a 5.6° miss.
 - It's kept between ⅓ and 3 times a typical source's weight, so no single source takes over.
 - The ranking and weights follow the period chosen in the accuracy box.
-- Hover a badge to see that source's share of tomorrow's average (or that it isn't used).
+- Hover a badge to see that source's share of the average for the day that far ahead (tomorrow
+  for 1), or that it isn't used.
   Hover a **Best-rated avg** cell to see which sources were used and the plain average of
   all of them. On the Hourly chart, unused sources are greyed in the tooltip.
 
@@ -419,6 +452,7 @@ update less often.
 | Visual Crossing | every 60 min | hourly or so |
 | Radar | when the Radar tab opens, then every 10 min while it's showing | a new frame every 10 min |
 | Accuracy history (backfill) | every 6 hours | new actuals once a day |
+| Rain and snow record | every 3 hours | once a day |
 
 The **Sources** tab shows how long ago each source was last downloaded.
 

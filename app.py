@@ -243,12 +243,12 @@ class Api:
                 "zoom": self._pos.get("zoom", 1), "tab": self._pos.get("tab", "hourly"),
                 "tabh": self._pos.get("tabh"), "pw": self._pos.get("pw"),
                 "theme": self._pos.get("theme", "dark"), "acc_days": self._pos.get("acc_days", 30),
-                "acc_lead": self._pos.get("acc_lead", 1),
+                "acc_lead": self._pos.get("acc_lead", 1), "acc_what": self._pos.get("acc_what", "temp"),
                 "weighted": self._pos.get("weighted", True), "gstyle": self._pos.get("gstyle", "classic"),
                 "rpaused": self._pos.get("rpaused", False)}
 
     def remember(self, key, value):
-        if key in ("compact", "zoom", "tab", "tabh", "pw", "theme", "acc_days", "acc_lead", "weighted", "gstyle", "rpaused"):
+        if key in ("compact", "zoom", "tab", "tabh", "pw", "theme", "acc_days", "acc_lead", "acc_what", "weighted", "gstyle", "rpaused"):
             self._set(**{key: value})
 
     def set_source(self, name, on):
