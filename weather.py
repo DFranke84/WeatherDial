@@ -356,6 +356,8 @@ def src_nws(cfg, keys, clock):
         kmh = lambda x: None if x is None else x / 1.609
         now = {"station": f"{s['properties']['name']} ({sid})", "time": o["timestamp"],
                "temp": r1(c_to_f(v("temperature"))), "dew": r1(c_to_f(v("dewpoint"))),
+               # wind chill or heat index, only sent when it differs from the temperature
+               "feels": r1(c_to_f(next((x for x in (v("windChill"), v("heatIndex"), v("temperature")) if x is not None), None))),
                "rh": r0(v("relativeHumidity")), "wind": r0(kmh(v("windSpeed"))),
                "gust": r0(kmh(v("windGust"))), "dir": v("windDirection"),
                "pressure": None if v("barometricPressure") is None else round(v("barometricPressure") / 3386.39, 2),
@@ -546,9 +548,9 @@ def night_lows(fc_daily, fc_hourly, today):
         fc_daily[src] = out
 
 
-def measured_nights(rows, clock):
+def measured_nights(rows, clock, hours_needed=16):
     """[[epoch, °F]] -> {date: the overnight low after it}, for nights that are over and were
-    watched every hour."""
+    watched every hour (or at least `hours_needed` of the 16)."""
     seen = {}
     for e, f in rows:
         t = clock.from_epoch(e)
@@ -558,7 +560,7 @@ def measured_nights(rows, clock):
         n[1].add(t.hour)
         if t.hour != 9 or t.minute == 0:     # to 9:00, where the forecasts' night ends too
             n[0] = min(n[0], f)
-    return {d: round(lo, 1) for d, (lo, hours) in seen.items() if len(hours) == 16}
+    return {d: round(lo, 1) for d, (lo, hours) in seen.items() if len(hours) >= hours_needed}
 
 
 def past_curves(cfg, past_days, leads):
@@ -652,7 +654,7 @@ def record_forecasts(fc_daily, today):
     save_if_changed(FORECASTS, {k: v for k, v in arc.items() if k >= cutoff})
 
 
-RANK = {"Tempest cloud": 3, "WeatherDial log": 1}   # better source of actuals wins
+RANK = {"Tempest cloud": 3, "Airport record": 2, "WeatherDial log": 1}   # better source of actuals wins
 
 
 def fill_today(fc_daily, today):
@@ -682,6 +684,10 @@ def record_actuals(new):
     act = load_json(ACTUALS, {})
     for date, a in new.items():
         old = act.get(date) or {}
+        if a["how"] == "Airport record":        # whole days only, and never over a day your own station finished
+            if old.get("how") in (None, a["how"]) or (old["how"] == "WeatherDial log" and old.get("lo") is None):
+                act[date] = a
+            continue
         if RANK.get(a["how"], 0) >= RANK.get(old.get("how"), 0):
             act[date] = {"lo": None, "day_lo": None, **old, **{k: v for k, v in a.items() if v is not None}}
     save_if_changed(ACTUALS, act)
@@ -819,10 +825,65 @@ def past_hourly_forecast(past_src, clock):
     return out
 
 
+AIRPORT = VDIR / "airport.json"      # the airport used when there's no Tempest token: {at, sid, name}
+
+
+def airport_days(cfg, clock):
+    """For people without a Tempest token: the highs and lows the nearest airport measured on the last
+    days that aren't recorded yet, from the Weather Service (it keeps about a week). The PC doesn't
+    have to have been on. Returns how many days were filled in."""
+    now = clock.from_epoch(time.time())
+    have = load_json(ACTUALS, {})
+    over = clock.day(now - dt.timedelta(days=1 if now.hour >= 10 else 2))        # the last finished night
+    missing = [d for d in (day_shift(over, -i) for i in range(6)) if (have.get(d) or {}).get("lo") is None]
+    if not missing:
+        return 0
+    base, at = "https://api.weather.gov", [round(cfg["lat"], 2), round(cfg["lon"], 2)]
+    known = load_json(AIRPORT, {})
+    if known.get("at") == at:
+        airports = [(known["sid"], known["name"])]
+    else:
+        try:
+            pt = get(f"{base}/points/{cfg['lat']},{cfg['lon']}")["properties"]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:       # outside the US
+                return 0
+            raise
+        near = [s["properties"] for s in get(pt["observationStations"]).get("features", [])]
+        airports = [(s["stationIdentifier"], s["name"]) for s in near        # airports have 4-letter codes
+                    if len(s["stationIdentifier"]) == 4 and s["stationIdentifier"].isalpha()][:3]
+    start = (dt.datetime.fromisoformat(min(missing)) - clock.off).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for sid, name in airports:
+        rows, url = [], f"{base}/stations/{sid}/observations?start={start}&limit=500"
+        for _ in range(8):
+            page = get(url)
+            for f in page.get("features", []):
+                t = f["properties"].get("temperature") or {}
+                if t.get("value") is not None and t.get("qualityControl") != "X":       # X = failed its check
+                    rows.append([dt.datetime.fromisoformat(f["properties"]["timestamp"]).timestamp(), c_to_f(t["value"])])
+            url = (page.get("pagination") or {}).get("next")
+            if not url or len(page.get("features", [])) < 500:
+                break
+        nights, days = measured_nights(rows, clock, 14), {}
+        for e, f in rows:
+            t = clock.from_epoch(e)
+            days.setdefault(clock.day(t), []).append((t.hour, f))
+        new = {}
+        for d in missing:           # an airport can miss an hour or two, but not the ends of the day
+            hours, temps = {h for h, _ in days.get(d, [])}, [f for _, f in days.get(d, [])]
+            if d in nights and len(hours) >= 21 and min(hours) <= 1 and max(hours) >= 22:
+                new[d] = {"hi": round(max(temps), 1), "lo": nights[d], "day_lo": round(min(temps), 1), "how": "Airport record"}
+        if new:
+            save_if_changed(AIRPORT, {"at": at, "sid": sid, "name": name})
+            record_actuals(new)
+            return len(new)
+    return 0
+
+
 def src_backfill(cfg, keys, clock):
     """Once in a while: fill the accuracy history for the past `accuracy_backfill_days`
     (default 30): the global models' next-day forecasts from Open-Meteo's archive of past
-    runs, and your Tempest's actual highs and overnight lows."""
+    runs, and your Tempest's actual highs and overnight lows (without a token: the nearest airport's)."""
     days = int(cfg.get("accuracy_backfill_days", 30))
     today = clock.from_epoch(time.time()).date()
     dates = [(today - dt.timedelta(days=i)).isoformat() for i in range(1, days + 1)]
@@ -873,6 +934,8 @@ def src_backfill(cfg, keys, clock):
                                      "day_lo": min([t["lo"], *known("day_lo")]), "how": "Tempest cloud"}
             record_actuals(new)
             done["actuals"] = len(new)
+    else:
+        done["actuals"] = airport_days(cfg, clock)
     return {"daily": [], "hourly": [], "backfill": done}
 
 
@@ -1940,6 +2003,8 @@ def fetch(force=False):
         "minutecast": minutecast,
         "indices": indices,
         "verify": verify_table(today, off=off),
+        # whose measurements the forecasts are scored against: None = your own station
+        "truth": None if wd.get("now") or (keys.get("tempest_token") and "Your Tempest" not in off) else (load_json(AIRPORT, {}).get("name") or "the nearest airport"),
         "gauges": gauges,
         "sources": {n: dict(s, switch=can_switch(n)) for n, s in status.items()},
     }

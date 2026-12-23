@@ -128,9 +128,9 @@ forecasters' discussion). Elsewhere everything else still works.
 |---|---|
 | ![Rain and snow](docs/screenshots/compare-rain.png) | ![Sun and moon](docs/screenshots/sun-moon.png) |
 
-| Compact mode | Without the optional extras |
+| Compact mode | Without a weather station or any keys |
 |---|---|
-| ![Compact](docs/screenshots/compact.png) | ![No extras](docs/screenshots/no-extras.png) |
+| ![Compact](docs/screenshots/compact.png) | ![No station or keys](docs/screenshots/no-extras.png) |
 
 | Light theme, made wider |
 |---|
@@ -209,6 +209,24 @@ Run `Install.bat` again any time to change your answers (press Enter to keep eac
 - **No Weather Underground or Weather Display needed.** If you *do* run Weather Display, it
   already listens to the hub, so setup offers to read Weather Display's file instead.
 
+### Without a weather station
+
+Everything still works, with the nearest airport standing in for your station:
+
+- **Current conditions** come from the nearest airport, about once an hour (or from the model if
+  no airport reports). Rain today, sunlight and lightning are mostly blank.
+- **Accuracy scores** compare the forecasts with the highs and lows the nearest US airport
+  measured. WeatherDial downloads the last week of its readings from the National Weather
+  Service, so the PC doesn't have to stay on, and the first scores show up right away. They show
+  who's best at the airport, which can differ a little from your own yard.
+- **Rain and snow** are checked against the airport's official daily record.
+- **"So far" and the gauges' graphs** only cover the time WeatherDial has been running.
+- **Outside the US,** or when no airport is found, only days WeatherDial watched itself are
+  scored: from midnight to 9 am the next day, with no gap over an hour.
+
+If you use a station through the hub or Weather Display but have no Tempest token, days WeatherDial watched
+from start to finish are scored against your station, and the airport fills in the others.
+
 ## Settings: `config.json`
 
 | Setting | What it does |
@@ -222,7 +240,7 @@ Run `Install.bat` again any time to change your answers (press Enter to keep eac
 | `tempest_udp_port` | Optional, default 50222: the port the Tempest hub broadcasts on. |
 | `index_groups` | Optional. Which AccuWeather indices the Health tab shows, and in which groups, e.g. `{"Health": [21, 30, -14], "Outdoors": [3, 20, 13]}`. Run `python weather.py --indices` to list every index with its number. |
 | `sources_off` | Optional. Sources that are switched off, e.g. `["AccuWeather MinuteCast"]`. Easiest to change with the switches on the Sources tab. |
-| `accuracy_backfill_days` | Optional, default 30. How many past days to fill in for the accuracy scores when you first start (the global models' past forecasts from Open-Meteo, and your Tempest's actual highs and lows). |
+| `accuracy_backfill_days` | Optional, default 30. How many past days to fill in for the accuracy scores when you first start (the global models' past forecasts from Open-Meteo, and your Tempest's actual highs and lows). Without a Tempest token the airport's readings go back about a week. |
 | `alert_notify` | Which weather alerts pop up a Windows notification: `"severe"` (only Severe and Extreme, e.g. most warnings), `"moderate"` (default; also most watches and advisories), `"all"` (also minor statements) or `"off"`. Every alert still shows on the panel and the tray icon. |
 | `lightning_notify_miles` | Notify when your Tempest detects lightning within this many miles (default 10). `0` = off. |
 | `lightning_quiet_minutes` | After a lightning notification, wait this long before the next one (default 30), unless strikes come within half the distance. |
@@ -269,7 +287,7 @@ forecast in the average.
 |---|---|---|---|
 | National Weather Service (api.weather.gov) | none | Official 7-day and hourly forecast, alerts, nearest station's readings, forecast discussion | `refresh_minutes` |
 | Open-Meteo | none | NOAA GFS, ECMWF, DWD ICON, Canada GEM and UK Met Office models (up to 16 days), air quality, UV, sun times; normals for each date (1991–2020) and the seasonal outlook for the Month calendar | `refresh_minutes`; models hourly, air quality every 30 min, seasonal outlook every 6 h, normals once |
-| Open-Meteo's archives | none | **Accuracy history** (past forecasts of the five models, for the accuracy scores) and **Past forecasts** (the dotted "forecast a day ahead" line on the Gauges graphs, until WeatherDial has saved its own) | every 6 h and every hour |
+| Open-Meteo's archives | none | **Accuracy history** (past forecasts of the five models, for the accuracy scores; without a Tempest token also the nearest airport's readings, from the National Weather Service) and **Past forecasts** (the dotted "forecast a day ahead" line on the Gauges graphs, until WeatherDial has saved its own) | every 6 h and every hour |
 | ACIS, the NOAA-supported climate data service (rcc-acis.org) | none | **Rain and snow record**: the nearest airport's official daily rain and snow, for scoring the chances of rain and snow. It's asked for airports in a wide box around you, not for your exact location | every 3 h |
 | RainViewer + Esri map | none | Radar | when you open the Radar tab |
 | Your Tempest hub (home network) | none | Your station live: temperature, humidity, wind, pressure, rain, UV, lightning | every 15 s (the hub sends every 3 s to 1 min) |
@@ -294,7 +312,7 @@ MinuteCast and indices after the trial. Hover a source's name to see where it
 comes from, what it's used for and what happens when it's off.
 
 - **NWS (official)** also supplies the weather alerts and their notifications, and **Your
-  Tempest** the highs, lows and rain that forecasts are scored against, so those two ask for a
+  Tempest** the highs, lows and rain that forecasts are scored against (the nearest airport's are used when it's off), so those two ask for a
   second click.
 - The **five global models** arrive in one free download: switching one off leaves it out of
   the averages, and switching all five off stops the download.
@@ -362,7 +380,8 @@ Underground. Weather Display can do that upload for you.
   overnight low your station measured (6 pm to 9 am, the same hours the forecast lows cover; the
   Month tab's past days show the midnight-to-midnight low instead, which isn't scored): from the
   Tempest cloud history if you have the token (complete, minute by minute), otherwise from
-  WeatherDial's own readings, but only if it ran all day with no gap over an hour.
+  WeatherDial's own readings if it ran all day and night with no gap over an hour, or else from
+  the nearest airport's readings (see *Without a weather station*).
 - The badge is the average miss over the period you pick: **±3.3°** means that source's
   next-day high and low were 3.3° off on average. Lower is better. The colour shows its rank
   among the sources over that period: green is the most accurate, red the least.
@@ -398,7 +417,7 @@ Underground. Weather Display can do that upload for you.
   to midnight. The score is the typical miss in points, with big misses weighing extra (the
   square root of the Brier score): 80% on a wet day misses by 20, on a dry day by 80. Lower is
   better; always saying 50% scores ±50.
-- Rain comes from your own station. A Tempest misses most snow, so on days cold enough for snow
+- Rain comes from your own station if you have one, else from the nearest airport. A Tempest misses most snow, so on days cold enough for snow
   (low of 36° or less) the nearest airport's official record counts as well.
 - A source is scored after 14 days with at least 3 wet and 3 dry ones. Past chances can't be
   downloaded, so this starts from the day you first run a version that has it.

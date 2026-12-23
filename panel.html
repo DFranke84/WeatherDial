@@ -361,6 +361,9 @@ function tick() {
 }
 setInterval(tick, 1000);
 const moonGlyph = p => ["🌑","🌒","🌓","🌔","🌕","🌖","🌗","🌘"][Math.round(p * 8) % 8];
+// Without a station of their own (D.truth = the airport's name), people get "the nearest airport" where texts say "your station".
+const who = s => !D?.truth ? s : s.replace(/ A Tempest misses most snow.*?counts too\./, "")
+  .replace(/(y)our (?:own )?station/gi, (m, y) => (y === "Y" ? "The" : "the") + " nearest airport");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 function ago(iso) {
   if (!iso) return ""; const s = (Date.now() - new Date(iso)) / 1000;
@@ -498,7 +501,7 @@ function render() {
   const G = D.gauges || {}, act = G.t_today, tr = G.t_rate_1h;
   const rateTxt = (v, unit, dec) => v == null ? "" : `${v > 0 ? "▲ +" : v < 0 ? "▼ −" : "● "}${Math.abs(v).toFixed(dec)}${unit}`;
   const rateCol = v => v == null || Math.abs(v) < 0.05 ? "var(--dim)" : v > 0 ? "var(--warm)" : "var(--cold)";
-  const actTip = act ? `Measured by your station today${act.since && act.since !== "00:00" ? ` (since ${hhmm(act.since)}, when WeatherDial started)` : " (since midnight)"}:\n` +
+  const actTip = act ? `Measured by ${who("your station")} today${act.since && act.since !== "00:00" ? ` (since ${hhmm(act.since)}, when WeatherDial started)` : " (since midnight)"}:\n` +
     `High ${act.hi.toFixed(1)}°F at ${hhmm(act.hi_at) || "–"}, low ${act.lo.toFixed(1)}°F at ${hhmm(act.lo_at) || "–"}.\nThe "Forecast" line above gives the whole day's high and how cold it gets overnight, through tomorrow morning.` : "";
   $("now").innerHTML = `<div>${icon(n.icon, 70, isNight())}</div>
     <div><div class="big">${f0(n.temp)}<sup>°F</sup></div>
@@ -655,7 +658,7 @@ function renderHourly(force, small = false) {      // small = true: the chart at
   s += `<line id="cur" y1="${top - 8 * k}" y2="${bot - 18 * k}" style="stroke:var(--ccur)" visibility="hidden"/>`;
   const listAt = $("t-hourly").querySelector(".hlist")?.scrollTop || 0;      // keep your place in the list
   $("t-hourly").innerHTML = `<div><span class="seg" id="span"><span data-h="48" class="${hourSpan === 48 ? "on" : ""}">48 hours</span><span data-h="168" class="${hourSpan === 168 ? "on" : ""}">7 days</span></span>
-    <span class="legend"><i style="background:var(--ctemp)"></i><span title="${esc(LINE_EXPLAIN)}">forecast</span><i style="height:0;border-top:2px dotted var(--cfeels)" title="Wind chill when cold and windy, heat index when hot and humid; otherwise the same as the temperature"></i><span title="Wind chill when cold and windy, heat index when hot and humid; otherwise the same as the temperature">feels like</span><i style="background:var(--cband);height:8px"></i><span title="The shaded band: the lowest to highest temperature any source forecasts for that hour">range</span><i style="background:var(--crainbar);height:8px"></i><span title="Bars: chance of rain or snow (white bars = snow)">rain/snow %</span></span></div>
+    <span class="legend"><i style="background:var(--ctemp)"></i><span title="${esc(who(LINE_EXPLAIN))}">forecast</span><i style="height:0;border-top:2px dotted var(--cfeels)" title="Wind chill when cold and windy, heat index when hot and humid; otherwise the same as the temperature"></i><span title="Wind chill when cold and windy, heat index when hot and humid; otherwise the same as the temperature">feels like</span><i style="background:var(--cband);height:8px"></i><span title="The shaded band: the lowest to highest temperature any source forecasts for that hour">range</span><i style="background:var(--crainbar);height:8px"></i><span title="Bars: chance of rain or snow (white bars = snow)">rain/snow %</span></span></div>
     <svg id="hsvg" width="${W}" height="${bot}" data-left="${left}" data-iw="${iw}" style="--fs:${(10 * k).toFixed(1)}px">${s}</svg><div class="hlist">${hourList(H)}</div>`;
   $("t-hourly").querySelector(".hlist").scrollTop = listAt;
   const svg = $("hsvg"), tip = $("tip");
@@ -664,7 +667,7 @@ function renderHourly(force, small = false) {      // small = true: the chart at
     const c = $("cur"); c.setAttribute("x1", x(i)); c.setAttribute("x2", x(i)); c.setAttribute("visibility", "visible");
     const nb = h.avail ?? Object.keys(h.by || {}).length, nu = (h.used || []).length;
     const how = `<div style="color:#aaa">Line: average of ${W && nu < nb ? `the best-rated ${nu} of ${nb}` : nb} source${nb === 1 ? "" : "s"} ${f0(h.temp_avg)}°` +
-      (Math.abs(h.adj) >= 0.5 ? `, moved ${h.adj > 0 ? "+" : ""}${h.adj.toFixed(0)}° toward your station's reading now` : "") + `</div>`;
+      (Math.abs(h.adj) >= 0.5 ? `, moved ${h.adj > 0 ? "+" : ""}${h.adj.toFixed(0)}° toward ${who("your station")}'s reading now` : "") + `</div>`;
     const by = how + Object.entries(h.by || {}).map(([k, v]) => { const u = !W || (h.used || []).includes(k);
       return `<div style="color:${u ? "#aaa" : "#666"}">${k}: ${f0(v)}°${u ? "" : " (not used)"}</div>`; }).join("");
     tip.innerHTML = `<b>${dayName(h.t.slice(0, 10))} ${hourLabel(h.t)}</b> ${esc(h.text || "")}<br>${f0(h.temp)}°F (feels ${f0(h.feels)}°) · ${h.pop ?? 0}% · wind ${f0(h.wind)}${h.gust > h.wind ? ", gusts " + f0(h.gust) : ""} mph${h.aqi != null ? " · AQI " + h.aqi : ""}${by}`;
@@ -825,9 +828,10 @@ function renderMonth(more = true) {      // more = false: just the month
       // it's compared with the station's low over those same hours (lo).
       const r = act[ds], fh = fcAvg(r.fc, "hi"), fl = fcAvg(r.fc, "lo"), dl = r.actual.day_lo;
       const miss = fh != null && fl != null && r.actual.lo != null ? (Math.abs(fh - r.actual.hi) + Math.abs(fl - r.actual.lo)) / 2 : null;
-      const tip = `${long}\nMeasured by your station, midnight to midnight: high ${r.actual.hi.toFixed(1)}°F, low ${dl != null ? dl.toFixed(1) : "–"}°F.` +
+      const by = r.actual.how === "Airport record" ? "the nearest airport" : who("your station");
+      const tip = `${long}\nMeasured by ${by}, midnight to midnight: high ${r.actual.hi.toFixed(1)}°F, low ${dl != null ? dl.toFixed(1) : "–"}°F.` +
         (fh != null ? `\n\nForecast the day before (${W ? "average of the best-rated sources" : "average of all sources"}): high ${f0(fh)}°, then ${f0(fl)}° overnight (6 pm to 9 am).` +
-          (miss != null ? `\nThat night your station measured ${r.actual.lo.toFixed(1)}°F, so the forecast was off by ${miss.toFixed(1)}° on average.` : "\nNo overnight low measured yet to compare it with (it comes in after 9 am the next morning).") : "") + normTxt(ds);
+          (miss != null ? `\nThat night it measured ${r.actual.lo.toFixed(1)}°F, so the forecast was off by ${miss.toFixed(1)}° on average.` : "\nNo overnight low measured yet to compare it with (it comes in after 9 am the next morning).") : "") + normTxt(ds);
       const e = ext(r.actual.hi, dl, out, false);
       cells += `<div class="c past${out}${e.c}" title="${esc(tip + e.t)}"><div class="dn">${num}${e.b}</div>
         <div class="t"><span class="h${e.h}">${f0(r.actual.hi)}°</span> <span class="l${e.l}">${f0(dl)}°</span></div>
@@ -854,7 +858,7 @@ function renderMonth(more = true) {      // more = false: just the month
   tab.innerHTML = `<div class="calbar"><span class="mb${calMonth <= first ? " off" : ""}" data-m="-1" title="Previous month">‹</span>
       <b>${title}</b><span class="mb${calMonth >= last ? " off" : ""}" data-m="1" title="Next month">›</span>
       <span class="legend" title="${esc("Forecast days show the high and low (the same averages as the 16-Day tab), an icon and the chance of rain or snow (or the snow amount). " +
-        "Past days show what your station measured, grey, with how far the day-before forecast was off.\nThe coloured strip runs from the low's colour to the high's: purple below 10°, blue below 32°, teal below 50°, green below 70°, orange below 85°, red above.\nRed ▲ = the month's warmest high, blue ▼ = its coldest low, counting both measured and forecast days (shown only for days in the month).\nHover a day for more; click a forecast day for its details.")}">
+        `Past days show what ${who("your station")} measured, grey,` + " with how far the day-before forecast was off.\nThe coloured strip runs from the low's colour to the high's: purple below 10°, blue below 32°, teal below 50°, green below 70°, orange below 85°, red above.\nRed ▲ = the month's warmest high, blue ▼ = its coldest low, counting both measured and forecast days (shown only for days in the month).\nHover a day for more; click a forecast day for its details.")}">
       <span style="color:var(--warm)">high</span> <span style="color:var(--cold)">low</span> · <span style="color:var(--rain)">rain/snow</span> · <span style="color:var(--dim)">grey = measured</span> · <span style="display:inline-block;padding:0 3px;border-radius:3px;font-size:9px;color:#fff;background:#d9443a">▲</span> max <span style="display:inline-block;padding:0 3px;border-radius:3px;font-size:9px;color:#fff;background:#2a74c9">▼</span> min ⓘ</span></div>
     <div class="cal">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(w => `<div class="wd">${w}</div>`).join("")}${cells}</div>
     ${hasNormals ? `<p class="calnote">Faded days are past the 16-day forecast: the <b>normal</b> high and low for the date (1991–2020).
@@ -1032,14 +1036,14 @@ function accBadge(src, A) {
     if (reach < accLead) return `<span class="acc none" title="${esc(`${src}'s forecast, high and overnight low, only goes ${reach} day${reach === 1 ? "" : "s"} ahead, ` +
       `so it can't be scored ${accLead} days ahead. For its score pick ${reach > 1 ? `1 to ${reach}` : "1"} in the "days ahead" box.`)}">n/a</span>`;
     return `<span class="acc none" title="${esc(`${src}: not enough history yet (${n} day${n === 1 ? "" : "s"} scored, needs 3).\n` +
-      "WeatherDial saves each source's forecasts and checks them against your station every day, so this fills in by itself." +
+      `WeatherDial saves each source's forecasts and checks them against ${who("your station")} every day, so this fills in by itself.` +
       (share ? `\nIn ${shareDayTxt()} it counts as a typical source for now (about ${share}%).` : share === 0 ? `\nIt is not among the best-rated half for ${shareDayTxt()}, so it isn't used there.` : ""))}">too new</span>`;
   }
   const g = a.of > 1 ? 5 - 4 * (a.rank - 1) / (a.of - 1) : 5;
   const lean = Math.abs(a.bias) < 0.75 ? "No consistent lean warm or cold."
     : `Tends to run ${Math.abs(a.bias).toFixed(1)}° too ${a.bias > 0 ? "warm" : "cold"}.`;
   const share = shareOf(src);
-  const tip = `${src}: forecast made ${aheadTxt(A.lead)} vs your station, last ${accDays} days (${a.n} days scored)\n` +
+  const tip = `${src}: forecast made ${aheadTxt(A.lead)} vs ${who("your station")}, last ${accDays} days (${a.n} days scored)\n` +
     `Off by ${a.mae.toFixed(1)}° on average (highs ${a.mhi?.toFixed(1) ?? "–"}°, lows ${a.mlo?.toFixed(1) ?? "–"}°).\n` +
     `${lean}\nRanks #${a.rank} of ${a.of}. Lower is better.` +
     (share ? `\nShare of ${shareDayTxt()}: about ${share}%${a.n < 7 ? " (counts as a typical source until it has 7 days)" : ""}.` : share === 0 ? `\nNot among the best-rated half for ${shareDayTxt()}, so it isn't used there.` : "");
@@ -1152,7 +1156,7 @@ function rainBadge(s, A) {
 }
 function rainCompare(days, srcs) {
   const B = rainBoard(), A = rainAccuracy(), any = B.some(r => r.list.length), dim = "color:var(--dim)", win = "color:var(--good);font-weight:600";
-  let h = `<h4 title="${esc(RAIN_EXPLAIN)}">Best source for rain and snow ⓘ</h4>`;
+  let h = `<h4 title="${esc(who(RAIN_EXPLAIN))}">Best source for rain and snow ⓘ</h4>`;
   if (!any) {
     const a1 = B[0].A;
     h += `<p style="${dim};font-size:12px;margin:2px 0 8px">${a1.days ? `Scoring has started: ${a1.days} day${a1.days === 1 ? "" : "s"} so far, ${a1.wetDays} with rain or snow.` : "Scoring has just started. Tomorrow is the first day it can check, so the first result comes in the day after."} ` +
@@ -1168,7 +1172,7 @@ function rainCompare(days, srcs) {
     }
     h += `</table>`;
   }
-  h += `<h4>Chance of rain or snow by source</h4><table class="cmp"><tr><th></th><th title="${esc(RAIN_EXPLAIN)}">Score ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
+  h += `<h4>Chance of rain or snow by source</h4><table class="cmp"><tr><th></th><th title="${esc(who(RAIN_EXPLAIN))}">Score ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
   h += srcs.map(s => `<tr><td>${esc(s)}</td><td>${rainBadge(s, A)}</td>${days.map((d, i) => { const v = d.by[s];
     if (v?.pop == null) return `<td style="color:var(--faint)" title="${esc(`${s} gives no chance for this day`)}">–</td>`;
     const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nChance of rain or snow ${v.pop}% (average ${d.pop}%)` + (v.precip ? `\nAmount ${v.precip.toFixed(2)}"` : "") + (v.snow ? `\nSnow ${v.snow.toFixed(1)}"` : "") + (v.text ? "\n" + v.text : "");
@@ -1180,11 +1184,11 @@ function rainCompare(days, srcs) {
 function accSelector(A) {
   const rain = accWhat === "rain", R = rain ? rainAccuracy() : null;
   return `<div class="accbar"><span class="seg accwhat"><span data-w="temp" class="${rain ? "" : "on"}">Temperature</span><span data-w="rain" class="${rain ? "on" : ""}">Rain & snow</span></span><br>
-    <span title="${esc(rain ? RAIN_EXPLAIN : ACC_EXPLAIN)}">Accuracy ⓘ over the last
+    <span title="${esc(who(rain ? RAIN_EXPLAIN : ACC_EXPLAIN))}">Accuracy ⓘ over the last
     <select class="accsel">${ACC_CHOICES.map(n => `<option value="${n}" ${n === accDays ? "selected" : ""}>${n}</option>`).join("")}</select>
     days,
     <select class="leadsel" title="${esc("How far ahead the scored forecasts were made: 1 = the day before, 5 = five days before. The forecast always uses the matching range for each day; this only changes the scores shown.")}">${LEADS.map(n => `<option value="${n}" ${n === accLead ? "selected" : ""}>${n}</option>`).join("")}</select>
-    day${accLead === 1 ? "" : "s"} ahead</span> <small>${rain ? `(${R.days} day${R.days === 1 ? "" : "s"} scored, ${R.wetDays} with rain or snow)` : `(${A.days} day${A.days === 1 ? "" : "s"} of your station's highs and lows so far)`}</small>
+    day${accLead === 1 ? "" : "s"} ahead</span> <small>${rain ? `(${R.days} day${R.days === 1 ? "" : "s"} scored, ${R.wetDays} with rain or snow)` : `(${A.days} day${A.days === 1 ? "" : "s"} of ${esc(D.truth || "your station")}'s highs and lows so far)`}</small>
     <label class="wtog" title="${esc(rain ? RAIN_WEIGHT : WEIGHT_EXPLAIN)}"><input type="checkbox" class="wchk" ${weighted ? "checked" : ""}> Use the best-rated sources ⓘ</label></div>`;
 }
 document.addEventListener("change", e => {
@@ -1261,7 +1265,7 @@ const BOARD_EXPLAIN = "How far off the high and low were on average, compared wi
   "Small gaps over a few weeks are partly luck: the best source can change.";
 function boardHtml() {
   const B = scoreboard();
-  let h = `<h4 title="${esc(BOARD_EXPLAIN)}">Most accurate source ⓘ</h4>`;
+  let h = `<h4 title="${esc(who(BOARD_EXPLAIN))}">Most accurate source ⓘ</h4>`;
   if (!B.ranges.length) return h + `<p style="color:var(--dim);font-size:12px;margin:2px 0 8px">Not enough history yet: it fills in after about two weeks of scored days.</p>`;
   const o = B.overall, d1 = v => v.toFixed(1), near = (a, b) => Math.abs(a - b) < 0.1;
   const verdict = (wd, best) => near(wd, best) ? "about level with it" : wd < best ? `${d1(best - wd)}° better` : `${d1(wd - best)}° behind it`;
@@ -1285,7 +1289,7 @@ function renderCompare() {
   const nameCell = s => { const f = Y?.by[s], win = Y?.best.includes(s);
     const tip = !Y ? "" : !f ? `${s}: no saved forecast of both high and low for yesterday.`
       : `${win ? "Closest forecast for yesterday" + (Y.best.length > 1 ? " (tied)" : "") + "\n" : ""}${s} said ${f0(f.hi)}° / ${f0(f.lo)}° the day before.\n` +
-        `Your station measured ${Y.actual.hi.toFixed(1)}° and ${Y.actual.lo.toFixed(1)}° overnight.\nOff by ${f.miss.toFixed(1)}° on average.`;
+        `${who("Your station")} measured ${Y.actual.hi.toFixed(1)}° and ${Y.actual.lo.toFixed(1)}° overnight.\nOff by ${f.miss.toFixed(1)}° on average.`;
     return `<td${tip ? ` title="${esc(tip)}"` : ""}${win ? ' class="best"' : ""}>${s}</td>`; };
   const dev = (v, avg) => v == null || avg == null ? "" : v - avg >= 4 ? "dev-hi" : v - avg <= -4 ? "dev-lo" : "";
   const vs = (v, avg) => { if (v == null) return "no forecast"; const d = Math.round(v - avg);
@@ -1297,7 +1301,7 @@ function renderCompare() {
   let h = accSelector(A);
   if (accWhat === "rain") h += rainCompare(days, srcs);
   else {
-  h += `${boardHtml()}<h4>Highs / lows by source</h4><table class="cmp"><tr><th></th><th title="${esc(ACC_EXPLAIN)}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
+  h += `${boardHtml()}<h4>Highs / lows by source</h4><table class="cmp"><tr><th></th><th title="${esc(who(ACC_EXPLAIN))}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
   h += srcs.map(s => `<tr>${nameCell(s)}<td>${accBadge(s, A)}</td>${days.map((d, i) => cell(d, s, i)).join("")}</tr>`).join("");
   const avgTip = d => W
     ? `Average of ${usedTxt(d.used.hi, d.avail.hi)}, ranked by their accuracy ${d.lead} day${d.lead === 1 ? "" : "s"} ahead, the more accurate ones counting more: high ${f0(d.hi)}°, low ${f0(d.lo)}°.\nPlain average of every source would be ${f0(d.hi_simple)}° / ${f0(d.lo_simple)}°.`
@@ -1322,7 +1326,7 @@ function renderAfd() {
 const srcPicked = {};
 let srcAsk = null, srcAskTimer = null;
 const SRC_WARN = { "NWS (official)": "Also stops weather alerts and warnings. Click again to switch off.",
-  "Your Tempest": "Also stops scoring forecasts against your station. Click again to switch off." };
+  "Your Tempest": "Forecasts are then scored against the nearest airport, not your station. Click again to switch off." };
 document.addEventListener("click", async e => {
   const b = e.target.closest(".sw"); if (!b || !app() || b.disabled) return;
   const name = b.dataset.src, on = !b.classList.contains("on");
@@ -1347,7 +1351,7 @@ const SRC_WHAT = {
     "none of these, including no weather alerts."),
   "Air quality": srcTip("Open-Meteo's air quality service, which uses the European Copernicus (CAMS) model. It's a model's estimate for your area, not a sensor near you. Free, no key.",
     "the Air Quality box under the current conditions and the AQI when you hover the hourly chart.", "both are blank. The forecast isn't affected."),
-  "Accuracy history": srcTip("Open-Meteo's archive of past forecasts, plus your Tempest's measured highs and lows from the Tempest cloud. Free.",
+  "Accuracy history": srcTip("Open-Meteo's archive of past forecasts, plus the measured highs and lows: from the Tempest cloud with a token, else the nearest airport's from the Weather Service. Free.",
     "filling in past days for the accuracy scores (the ± badges), which decide which sources are best-rated and how much each one counts.",
     "scores grow only from what WeatherDial saves each day from now on. Nothing already saved is lost."),
   "Rain and snow record": srcTip("the nearest airport's official daily rain and snow, from the NOAA-supported climate data service ACIS (rcc-acis.org). Free, no key.",
@@ -1365,7 +1369,7 @@ const SRC_WHAT = {
     "the current conditions and gauges, updated every few seconds, and the start of the hourly line.", "readings come from the Tempest cloud instead, else the nearest airport."),
   "Your Tempest": srcTip("the Tempest cloud (tempestwx.com), with your token.",
     "Tempest's own forecast, yesterday's, this month's and this year's rain, lightning, the 72-hour graphs, and the measured highs, lows and rain that every forecast is scored against.",
-    "all of that stops updating."),
+    "all of that stops updating, and forecasts are scored against the nearest airport instead."),
   "Weather.com": fcTip("The Weather Company, with the free key for Weather Underground station owners. 5 days, no hourly."),
   "AccuWeather": fcTip("AccuWeather, with your key. How many days and hours depends on your plan."),
   "AccuWeather MinuteCast": srcTip("AccuWeather, with the same key, if your plan includes it.",
@@ -1628,7 +1632,7 @@ function trendGraphs(n, g, hours = 24) {
   const bias = pairs.length ? pairs.reduce((a, [r, f]) => a + (f[1] - r[1]), 0) / pairs.length : null;
   const fcBy = [...new Set(fc.map(r => r[2]))].map(b => b === "panel" ? "WeatherDial's own forecast line" : "Open-Meteo's archive of past forecasts").join(" and ");
   const fcTip = `Dotted line: the temperature forecast for each hour about a day ahead (from ${fcBy || "–"}), ` +
-    `compared with what your station actually measured (solid line).` +
+    `compared with what ${who("your station")} actually measured (solid line).` +
     (miss != null ? `\nOver the last ${hours} hours it was off by ${miss.toFixed(1)}° on average` +
       (Math.abs(bias) >= 0.75 ? `, running ${Math.abs(bias).toFixed(1)}° too ${bias > 0 ? "warm" : "cold"}.` : `, with no lean warm or cold.`) : "");
   return chart("Pressure (sea level, in)", p, [{ i: 1, c: "var(--accent)" }],
