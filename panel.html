@@ -178,6 +178,7 @@
   .boardtop { margin: 2px 0 4px; font-size: 12px; }
   table.board tr { cursor: help; }
   #t-compare .best { color: var(--best); font-weight: 600; }
+  table.cmp tr.own td { border-bottom: 1px solid var(--edge); background: var(--sel); } tr.own small { color: var(--dim); font-weight: 400; }
   table.cmp tr.cons td { border-top: 1px solid var(--edge); font-weight: 600; }
   .dev-hi { color: var(--devhi); } .dev-lo { color: var(--devlo); }
   h4 { margin: 10px 0 4px; font-size: 12px; color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -1224,7 +1225,7 @@ function rainBoard() {
       const mine = own.filter(([d]) => on.has(d)).map(x => x[1]);
       return { s, n: a.n, miss: a.miss, wd: mine.length ? rms(mine) : null };
     }).filter(x => x.wd != null).sort((a, b) => a.miss - b.miss);
-    out.push({ L, A, list });
+    out.push({ L, A, list, own: own.length ? { n: own.length, miss: rms(own.map(x => x[1])) } : null });
   }
   rainMemo = { key, board: out };
   return out;
@@ -1270,13 +1271,14 @@ function rainCompare(days, srcs) {
     h += `</table>`;
   }
   h += `<h4>Chance of rain or snow by source</h4><table class="cmp"><tr><th></th><th title="${esc(who(RAIN_EXPLAIN))}">Score ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
+  h += `<tr class="cons own">${ownRainRow().join("")}${days.map((d, i) =>
+    `<td title="${esc(RW[leadOfDay(i)] ? `Average of ${d.pop_n} sources, the better-scoring ones counting more: ${d.pop}%.\nPlain average: ${d.pop_simple}%.` : `Average of ${d.pop_n} sources, all counting the same: ${d.pop}%`)}">${d.pop ?? "–"}${d.pop != null ? "%" : ""}</td>`).join("")}</tr>`;
   h += srcs.map(s => `<tr><td>${esc(s)}</td><td>${rainBadge(s, A)}</td>${days.map((d, i) => { const v = d.by[s];
     if (v?.pop == null) return `<td style="color:var(--faint)" title="${esc(`${s} gives no chance for this day`)}">–</td>`;
-    const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nChance of rain or snow ${v.pop}% (average ${d.pop}%)` + (v.precip ? `\nAmount ${v.precip.toFixed(2)}"` : "") + (v.snow ? `\nSnow ${v.snow.toFixed(1)}"` : "") + (v.text ? "\n" + v.text : "");
+    const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nChance of rain or snow ${v.pop}% (WeatherDial ${d.pop}%)` + (v.precip ? `\nAmount ${v.precip.toFixed(2)}"` : "") + (v.snow ? `\nSnow ${v.snow.toFixed(1)}"` : "") + (v.text ? "\n" + v.text : "");
     return `<td title="${esc(tip)}" class="${v.pop - d.pop >= 25 ? "dev-lo" : v.pop - d.pop <= -25 ? "dev-hi" : ""}">${v.pop}%</td>`; }).join("")}</tr>`).join("");
-  h += `<tr class="cons"><td title="${esc(weighted ? RAIN_WEIGHT : "Every source counts the same.")}">${RW[1] ? "Weighted avg ⓘ" : "Average"}</td><td></td>${days.map((d, i) =>
-    `<td title="${esc(RW[leadOfDay(i)] ? `Average of ${d.pop_n} sources, the better-scoring ones counting more: ${d.pop}%.\nPlain average: ${d.pop_simple}%.` : `Average of ${d.pop_n} sources, all counting the same: ${d.pop}%`)}">${d.pop ?? "–"}${d.pop != null ? "%" : ""}</td>`).join("")}</tr></table>`;
-  return h + `<p style="${dim};font-size:11px;margin-top:6px"><span class="dev-lo">Blue</span> = 25 points or more <b>above</b> the average that day; <span class="dev-hi">red</span> = 25 or more <b>below</b>. Hover over a cell for details.</p>`;
+  h += `</table>`;
+  return h + `<p style="${dim};font-size:11px;margin-top:6px"><span class="dev-lo">Blue</span> = 25 points or more <b>above</b> WeatherDial's chance that day; <span class="dev-hi">red</span> = 25 or more <b>below</b>. Hover over a cell for details.</p>`;
 }
 function accSelector(A) {
   const rain = accWhat === "rain", R = rain ? rainAccuracy() : null;
@@ -1326,7 +1328,7 @@ function scoreboard() {
   if (boardMemo.key === key) return boardMemo.board;
   const mean = a => a.reduce((x, y) => x + y, 0) / a.length, ranges = [];
   for (const L of LEADS) {
-    const own = [], per = {};           // own: [[row index, miss]], per: {source: [[row index, miss]]}
+    const own = [], per = {};           // own: [[row index, miss, hi or lo, signed miss]], per: {source: [[row index, miss]]}
     V.slice(0, accDays).forEach((r, ri) => {
       const fc = (L === 1 ? r.fc : r.ahead?.[L]) || {}, made = new Date(r.date + "T12:00");
       made.setDate(made.getDate() - L);
@@ -1335,7 +1337,8 @@ function scoreboard() {
       for (const k of ["hi", "lo"]) {
         const have = Object.keys(fc).filter(s => fc[s][k] != null);
         if (have.length <= BEST_MIN) continue;
-        own.push([ri, Math.abs(wavg(bestHalf(have, L, sc).map(s => [s, fc[s][k]]), L, sc) - r.actual[k])]);
+        const off = wavg(bestHalf(have, L, sc).map(s => [s, fc[s][k]]), L, sc) - r.actual[k];
+        own.push([ri, Math.abs(off), k, off]);
         for (const s of have) if (whole(fc[s])) (per[s] ??= []).push([ri, Math.abs(fc[s][k] - r.actual[k])]);
       }
     });
@@ -1343,7 +1346,8 @@ function scoreboard() {
     const list = Object.entries(per).map(([s, a]) => { const on = new Set(a.map(x => x[0]));
         return { s, n: on.size, mae: mean(a.map(x => x[1])), wd: mean(own.filter(x => on.has(x[0])).map(x => x[1])) }; })
       .filter(x => x.n >= BOARD_MIN && x.n >= days * BOARD_SHARE).sort((a, b) => a.mae - b.mae);
-    if (list.length) ranges.push({ L, days, list });
+    const of = k => own.filter(x => x[2] === k).map(x => x[1]);
+    if (list.length) ranges.push({ L, days, list, own: { n: days, mae: mean(own.map(x => x[1])), bias: mean(own.map(x => x[3])), mhi: mean(of("hi")), mlo: mean(of("lo")) } });
   }
   // overall: the average over the ranges, for sources listed in every one of them
   let overall = null;
@@ -1380,6 +1384,36 @@ function boardHtml() {
   return h + `</table>`;
 }
 
+// WeatherDial's own row on Compare: its score, and its place among the sources. Each source is compared
+// with it on the days both have, so a source with fewer days gets no advantage.
+const placeOf = (list, miss) => ({ rank: 1 + list.filter(x => x[miss] < x.wd).length, of: list.length + 1 });
+const ownBadge = (p, txt, tip) => `<span class="acc" style="background:${goodCol(Math.round(5 - 4 * (p.rank - 1) / Math.max(1, p.of - 1)))}" title="${esc(tip)}">${txt}</span>`;
+const ownName = p => `<td title="${esc("WeatherDial's own forecast: the numbers on the 16-Day and Month tabs.\n" + (accWhat === "rain" ? (weighted ? RAIN_WEIGHT : "Every source counts the same.") : W ? WEIGHT_EXPLAIN : "Every source counts the same."))}">WeatherDial${p ? ` <small>#${p.rank} of ${p.of}</small>` : ""}</td>`;
+function ownRow(A) {                                // -> [name cell, badge cell] for the temperatures
+  const r = scoreboard().ranges.find(x => x.L === accLead);
+  if (!r) return [ownName(null), `<td><span class="acc none" title="${esc(`Not enough history yet to score WeatherDial's own forecast ${accLead} day${accLead === 1 ? "" : "s"} ahead. It fills in by itself.`)}">too new</span></td>`];
+  const p = placeOf(r.list, "mae"), o = r.own;
+  const ahead = r.list.filter(x => x.mae < x.wd).map(x => `${x.s} (±${x.mae.toFixed(1)}° against ±${x.wd.toFixed(1)}° on ${x.n} shared days)`);
+  // sources whose own badge is lower although they don't rank ahead: say why
+  const odd = Object.entries(A.by).filter(([s, a]) => a.rank && a.mae < o.mae && !r.list.some(x => x.s === s && x.mae < x.wd)).map(([s, a]) => {
+    const x = r.list.find(v => v.s === s);
+    return x ? `${s} shows ±${a.mae.toFixed(1)}° over ${a.n} days, but on the ${x.n} days they share it's ±${x.mae.toFixed(1)}° against WeatherDial's ±${x.wd.toFixed(1)}°.`
+      : `${s} shows ±${a.mae.toFixed(1)}°, but has too few days (${a.n}) to be ranked against WeatherDial's ${o.n}.`; });
+  return [ownName(p), `<td>${ownBadge(p, `±${o.mae.toFixed(1)}°`, `WeatherDial: forecast made ${aheadTxt(accLead)} vs ${who("your station")}, last ${accDays} days (${o.n} days scored)\n` +
+    `Off by ${o.mae.toFixed(1)}° on average (highs ${o.mhi.toFixed(1)}°, lows ${o.mlo.toFixed(1)}°).\n` +
+    (Math.abs(o.bias) < 0.75 ? "No consistent lean warm or cold." : `Tends to run ${Math.abs(o.bias).toFixed(1)}° too ${o.bias > 0 ? "warm" : "cold"}.`) +
+    `\nRanks #${p.rank} of ${p.of} (WeatherDial and the ${p.of - 1} sources with enough history). Lower is better.\n` +
+    (ahead.length ? `More accurate: ${ahead.join(", ")}.\n` : "No source was more accurate.\n") + odd.map(x => x + "\n").join("") +
+    `Worked out by running today's method on the forecasts saved for each past day, using only what was known at the time.`)}</td>`];
+}
+function ownRainRow() {
+  const r = rainBoard().find(x => x.L === accLead);
+  if (!r?.own || !r.list.length) return [ownName(null), `<td><span class="acc none" title="${esc(`WeatherDial's own chances are scored once the sources are: after ${RAIN_DAYS} days with at least ${RAIN_EACH} wet and ${RAIN_EACH} dry ones.`)}">${r?.A.days || 0}/${RAIN_DAYS} d</span></td>`];
+  const p = placeOf(r.list, "miss");
+  return [ownName(p), `<td>${ownBadge(p, `±${Math.round(r.own.miss)}`, `WeatherDial: chance given ${aheadTxt(accLead)}, last ${accDays} days (${r.own.n} days scored)\n` +
+    `Typical miss ${Math.round(r.own.miss)} points. Ranks #${p.rank} of ${p.of} (WeatherDial and the ${p.of - 1} scored sources), compared on the same days. Lower is better.`)}</td>`];
+}
+
 function renderCompare() {
   const days = D.days.slice(0, 8), srcs = [...new Set(days.flatMap(d => Object.keys(d.by)))];
   const A = accuracy(), Y = yesterdayMiss();
@@ -1390,22 +1424,22 @@ function renderCompare() {
     return `<td${tip ? ` title="${esc(tip)}"` : ""}${win ? ' class="best"' : ""}>${s}</td>`; };
   const dev = (v, avg) => v == null || avg == null ? "" : v - avg >= 4 ? "dev-hi" : v - avg <= -4 ? "dev-lo" : "";
   const vs = (v, avg) => { if (v == null) return "no forecast"; const d = Math.round(v - avg);
-    return `${f0(v)}° (${d === 0 ? "same as" : Math.abs(d) + "° " + (d > 0 ? "warmer than" : "colder than")} the ${f0(avg)}° average)`; };
+    return `${f0(v)}° (${d === 0 ? "same as" : Math.abs(d) + "° " + (d > 0 ? "warmer than" : "colder than")} WeatherDial's ${f0(avg)}°)`; };
   const yTxt = v => v.from_yesterday ? `\n${v.from_yesterday.map(k => k === "hi" ? "High" : "Low").join(" and ")} from its forecast made yesterday: it no longer lists ${v.from_yesterday.length > 1 ? "them" : "it"} for today.` : "";
   const cell = (d, s, i) => { const v = d.by[s], out = W && d.used && !d.used.hi.includes(s); if (!v || (v.hi == null && v.lo == null)) return `<td style="color:var(--faint)" title="${s} has no forecast for this day">–</td>`;
-    const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nHigh ${vs(v.hi, d.hi)}\nLow ${vs(v.lo, d.lo)}${yTxt(v)}${v.pop != null ? "\nChance of rain/snow " + v.pop + "%" : ""}${v.text ? "\n" + v.text : ""}` + (out ? "\nNot among the best-rated sources for this day, so not in its average (dimmed)." : "");
+    const tip = `${s}, ${i ? dayName(d.date, true) : "today"}\nHigh ${vs(v.hi, d.hi)}\nLow ${vs(v.lo, d.lo)}${yTxt(v)}${v.pop != null ? "\nChance of rain/snow " + v.pop + "%" : ""}${v.text ? "\n" + v.text : ""}` + (out ? "\nNot among the best-rated sources for this day, so WeatherDial doesn't use it there (dimmed)." : "");
     return `<td title="${esc(tip)}"${out ? ' style="opacity:.4"' : ""}><span class="${dev(v.hi, d.hi)}">${f0(v.hi)}</span><span style="color:var(--faint)">/</span><span class="${dev(v.lo, d.lo)}">${f0(v.lo)}</span></td>`; };
   let h = accSelector(A);
   if (accWhat === "rain") h += rainCompare(days, srcs);
   else {
   h += `${boardHtml()}<h4>Highs / lows by source</h4><table class="cmp"><tr><th></th><th title="${esc(who(ACC_EXPLAIN))}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
-  h += srcs.map(s => `<tr>${nameCell(s)}<td>${accBadge(s, A)}</td>${days.map((d, i) => cell(d, s, i)).join("")}</tr>`).join("");
   const avgTip = d => W
     ? `Average of ${usedTxt(d.used.hi, d.avail.hi)}, ranked by their accuracy ${d.lead} day${d.lead === 1 ? "" : "s"} ahead, the more accurate ones counting more: high ${f0(d.hi)}°, low ${f0(d.lo)}°.\nPlain average of every source would be ${f0(d.hi_simple)}° / ${f0(d.lo_simple)}°.`
     : `Average of ${d.hi_n} sources, all counting the same: high ${f0(d.hi)}°, low ${f0(d.lo)}°`;
-  h += `<tr class="cons"><td title="${esc(W ? WEIGHT_EXPLAIN : "Every source counts the same.")}">${W ? "Best-rated avg ⓘ" : "Average"}</td><td></td>${days.map(d => `<td title="${esc(avgTip(d))}">${f0(d.hi)}/${f0(d.lo)}</td>`).join("")}</tr>`;
+  h += `<tr class="cons own">${ownRow(A).join("")}${days.map(d => `<td title="${esc(avgTip(d))}">${f0(d.hi)}/${f0(d.lo)}</td>`).join("")}</tr>`;
+  h += srcs.map(s => `<tr>${nameCell(s)}<td>${accBadge(s, A)}</td>${days.map((d, i) => cell(d, s, i)).join("")}</tr>`).join("");
   h += `<tr><td style="color:var(--dim)">Spread (highs)</td><td></td>${days.map(d => `<td style="color:var(--dim)" title="Warmest high ${d.hi_max}° minus coldest high ${d.hi_min}°. Bigger = the sources disagree more.">${d.hi_max - d.hi_min}°</td>`).join("")}</tr></table>`;
-  h += `<p style="color:var(--dim);font-size:11px;margin-top:6px">Each cell is <b>high/overnight low</b>. <span class="dev-hi">Red</span> = 4° or more <b>warmer</b> than the average of all sources that day; <span class="dev-lo">blue</span> = 4° or more <b>colder</b>. White = within 4°. Hover over a cell for details.${Y?.best.length ? ` <span class="best">Purple name</span> = closest forecast for yesterday.` : ""}</p>`;
+  h += `<p style="color:var(--dim);font-size:11px;margin-top:6px">Each cell is <b>high/overnight low</b>. <span class="dev-hi">Red</span> = 4° or more <b>warmer</b> than WeatherDial's forecast that day; <span class="dev-lo">blue</span> = 4° or more <b>colder</b>. White = within 4°. Hover over a cell for details.${Y?.best.length ? ` <span class="best">Purple name</span> = closest forecast for yesterday.` : ""} WeatherDial's rank compares each source on the days both have, so it can differ from the order of the scores.</p>`;
   }
   h += `<h4>Right now</h4><table class="cmp"><tr><th>Reading</th><th>Temp</th><th>Wind</th><th>Humidity</th><th>Pressure</th></tr>` +
     D.readings.map(r => `<tr><td>${esc(r.station)}</td><td>${f0(r.temp)}°</td><td>${f0(r.wind)} ${compass(r.dir)}</td><td>${f0(r.rh)}%</td><td>${r.pressure ? (+r.pressure).toFixed(2) : "–"}</td></tr>`).join("") + `</table>`;

@@ -79,7 +79,8 @@ forecasters' discussion). Elsewhere everything else still works.
   ECMWF seasonal forecast, 51 runs, about 45 days) leans warmer or colder than normal; no
   arrow means no clear lean. Day-by-day forecasts have little skill beyond about two weeks,
   so these are shown as "what's typical" and "which way it leans", not as a forecast.
-- **Compare:** every source's highs and lows, or chances of rain and snow, side by side, plus the current readings from
+- **Compare:** WeatherDial's own forecast on top, with its score and rank (such as #2 of 13), then every
+  source's highs and lows, or chances of rain and snow, side by side, plus the current readings from
   your station, the nearest airport and the model.
 - **Most accurate source** (top of Compare): the best source overall and for forecasts made
   1 to 5 days ahead, next to WeatherDial's own score on the same days. Hover a row for the
@@ -169,8 +170,8 @@ allows them. Without any keys the panel looks like the "Without a weather statio
 - **Click a day** in 16-Day for the NWS day and night forecast text, sun times, UV, snow and
   rain amounts, gusts, and every source's numbers for that day. Click it again to close it.
 - **Hover** the hourly chart to see that hour's details and each source's temperature.
-- **Hover a cell** in Compare to see how far that source is from the average. Hover the
-  Average and Spread rows for what they mean.
+- **Hover a cell** in Compare to see how far that source is from WeatherDial's forecast. Hover the
+  WeatherDial and Spread rows for what they mean.
 - **Hover the agreement dot** in 16-Day to see the warmest and coldest highs and how many
   sources there are.
 - **Hover the Lightning box** to see the distance of the last strike.
@@ -418,10 +419,11 @@ Underground. Weather Display can do that upload for you.
   other sources (NWS, AccuWeather, Weather.com, Pirate Weather, Visual Crossing, WeatherAPI,
   Tomorrow.io and Tempest's own forecast) start scoring from the day WeatherDial first saves
   their forecasts.
-- **WeatherDial's own score** (the scoreboard on Compare) is a replay: for each past day, the
+- **WeatherDial's own score** (the scoreboard and the WeatherDial row on Compare) is a replay: for each past day, the
   method below is run on the forecasts saved for that day, with the sources rated only on days
   that were already over when those forecasts were made. A source is listed once it has 7 days
-  and at least 70% of the replayed days.
+  and at least 70% of the replayed days. For WeatherDial's rank each source is compared with it on
+  the days both have.
 - The history is kept in `data/verify/` (about a year).
 
 **Chances of rain and snow** are scored too (*Rain & snow* at the top of Compare and Sources):
@@ -457,7 +459,7 @@ better half of the sources that reach that day, ranked by accuracy at your stati
 - The ranking and weights follow the period chosen in the accuracy box.
 - Hover a badge to see that source's share of the average for the day that far ahead (tomorrow
   for 1), or that it isn't used.
-  Hover a **Best-rated avg** cell to see which sources were used and the plain average of
+  Hover a cell in the **WeatherDial** row on Compare to see which sources were used and the plain average of
   all of them. On the Hourly chart, unused sources are greyed in the tooltip.
 
 ## How fresh is each part?
