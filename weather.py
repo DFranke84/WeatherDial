@@ -786,10 +786,13 @@ def outlook(days, normals, seasonal):
 HOURLY_FC = VDIR / "hourly_forecast.json"   # {"YYYY-MM-DDTHH:00": temp the panel forecast ~1 day ahead}
 
 
+HOURLY_SPREAD = VDIR / "hourly_spread.json"   # the same hours: [lowest, highest] of all the sources
+
+
 def record_hourly_forecast(hourly, now_local):
     """Remember, for each coming hour, the panel's forecast as it stood about a day ahead
     (the last value seen while that hour was 20 to 28 hours away)."""
-    arc = load_json(HOURLY_FC, {})
+    arc, spread = load_json(HOURLY_FC, {}), load_json(HOURLY_SPREAD, {})
     for row in hourly:
         lead = (dt.datetime.fromisoformat(row["t"]) - now_local).total_seconds() / 3600
         # the average of all sources, like the panel's line (the panel also weights it by accuracy)
@@ -797,18 +800,153 @@ def record_hourly_forecast(hourly, now_local):
         temp = round(sum(vals) / len(vals), 1) if vals else row.get("temp")
         if 20 <= lead <= 28 and temp is not None:
             arc[row["t"]] = temp
+            if len(vals) >= 3:
+                spread[row["t"]] = [min(vals), max(vals)]
     cutoff = (now_local - dt.timedelta(days=4)).strftime("%Y-%m-%dT%H:00")
     save_if_changed(HOURLY_FC, {k: v for k, v in arc.items() if k >= cutoff})
+    save_if_changed(HOURLY_SPREAD, {k: v for k, v in spread.items() if k >= cutoff})
 
 
 def src_past_forecast(cfg, keys, clock):
     """Open-Meteo's archive of past runs: what was forecast a day earlier for each recent hour.
     Fills the dotted line until WeatherDial has saved a day of its own forecasts."""
-    d = get(f"https://previous-runs-api.open-meteo.com/v1/forecast?latitude={cfg['lat']}&longitude={cfg['lon']}"
-            "&hourly=temperature_2m_previous_day1&past_days=4&forecast_days=1"
-            "&temperature_unit=fahrenheit&timezone=auto")["hourly"]
-    return {"daily": [], "hourly": [],
-            "past_fc": [[t[:13] + ":00", v] for t, v in zip(d["time"], d["temperature_2m_previous_day1"]) if v is not None]}
+    back = past_gap("fc", clock)
+    try:
+        d = get(f"https://previous-runs-api.open-meteo.com/v1/forecast?latitude={cfg['lat']}&longitude={cfg['lon']}"
+                f"&hourly=temperature_2m_previous_day1&past_days={back}&forecast_days=1"
+                "&temperature_unit=fahrenheit&timezone=auto")["hourly"]
+    except Exception:
+        save_past_hours(cfg, keys, clock, {})        # what was measured is saved anyway
+        raise
+    fc = [[t[:13] + ":00", v] for t, v in zip(d["time"], d["temperature_2m_previous_day1"]) if v is not None]
+    save_past_hours(cfg, keys, clock, dict(fc))
+    past = load_json(PAST, {}).values()
+    ready = any("fmin" in v for v in past) and (any("hi_m" in v for v in past) or not keys.get("tempest_token")
+                                                or "Your Tempest" in switched_off(cfg))
+    return {"daily": [], "hourly": [], "past_fc": fc, "ready": ready}
+
+
+# ---- the hours behind you, for going back on the Hourly chart
+# past_hours.json: {"YYYY-MM-DDTHH:00": {temp, feels, wind, gust, rh, rain, hi, lo (hi_m, lo_m: minutes after the hour): measured by your station (or, with
+#   air: 1, by the nearest airport); fc, fmin, fmax: the temperature forecast a day ahead, and the sources' lowest and highest; text, icon, day, precip, snow:
+#   Open-Meteo's estimate of the sky, rain and melted snow, and snowfall (inches), as stations don't see those}}
+PAST = DATA / "past_hours.json"
+PAST_FILL, PAST_KEEP = 29, 400        # days filled in the first time (more would come as 3-hour steps); days kept
+
+
+def measured_hours(rows, clock, first, last):
+    """[[epoch, °F, wind, gust, rh, rain]] -> {hour: {...}} for the hours from first to last: the temperature
+    nearest the hour, the average wind, strongest gust, total rain, highest and lowest temperature in the 60 minutes after it."""
+    near, during = {}, {}
+    for e, f, wind, gust, rh, rain in rows:
+        t = clock.from_epoch(e)
+        if f is not None:
+            top = clock.from_epoch(e + 1800).replace(minute=0, second=0, microsecond=0)
+            k, away = clock.hour(top), abs((t - top).total_seconds())
+            if k not in near or away < near[k][0]:
+                near[k] = (away, f, rh, round((t - top).total_seconds() / 60))
+        during.setdefault(clock.hour(t), []).append((wind, gust, rain, None if f is None else (f, t.minute)))
+    out = {}
+    for k, (_, f, rh, at) in near.items():
+        if not first <= k <= last:
+            continue
+        col = [[v for v in c if v is not None] for c in zip(*during.get(k, []))] or [[], [], [], []]
+        wind = statistics.mean(col[0]) if col[0] else None
+        hi, lo = max([(f, at), *col[3]], key=lambda r: r[0]), min([(f, at), *col[3]], key=lambda r: r[0])
+        out[k] = {"temp": round(f, 1), "feels": r1(feels_like(round(f, 1), rh, wind)), "wind": r0(wind),
+                  "gust": r0(max(col[1])) if col[1] else None, "rh": r0(rh),
+                  "rain": round(sum(col[2]), 3) if col[2] else None,
+                  "hi": round(hi[0], 1), "hi_m": hi[1], "lo": round(lo[0], 1), "lo_m": lo[1]}
+    return out
+
+
+def past_gap(field, clock):
+    """How many days to ask for: back to the last saved hour with this field (a month the first time)."""
+    last = max((k for k, v in load_json(PAST, {}).items() if v.get(field) is not None), default=None)
+    if not last:
+        return PAST_FILL + 1
+    age = clock.from_epoch(time.time()) - dt.datetime.fromisoformat(last)
+    return max(4, min(PAST_FILL + 1, age.days + 2))
+
+
+def save_past_hours(cfg, keys, clock, fc):
+    """Add the hours since last time to past_hours.json. Whatever can't be downloaded now is picked up next time."""
+    past, now = load_json(PAST, {}), clock.from_epoch(time.time())
+    last = clock.hour(now - dt.timedelta(hours=1))        # the last full hour
+    put = lambda k, v: past.setdefault(k, {}).update({a: b for a, b in v.items() if b is not None})
+    for k, v in {**fc, **load_json(HOURLY_FC, {})}.items():       # the panel's own forecast where it was saved
+        if k <= last:
+            put(k, {"fc": v})
+    spread = {}          # the lowest and highest forecast a day ahead: all sources where saved, else the global models
+    try:
+        for curve in past_curves(cfg, past_gap("fmin", clock), (1,))[1].values():
+            for t, v in curve.items():
+                spread.setdefault(t[:13] + ":00", []).append(v)
+    except Exception:
+        pass
+    for k, v in {**{k: v for k, v in spread.items() if len(v) >= 3}, **load_json(HOURLY_SPREAD, {})}.items():
+        if k <= last:
+            put(k, {"fmin": min(v), "fmax": max(v)})
+    try:
+        h = get(f"https://api.open-meteo.com/v1/forecast?latitude={cfg['lat']}&longitude={cfg['lon']}&{OM_UNITS}"
+                f"&past_days={past_gap('icon', clock)}&forecast_days=1"
+                "&hourly=weather_code,is_day,precipitation,snowfall")["hourly"]
+        for i, t in enumerate(h["time"]):
+            if t[:13] + ":00" <= last:
+                c = h["weather_code"][i]
+                put(t[:13] + ":00", {"text": WMO_TEXT.get(c), "icon": WMO.get(c), "day": h["is_day"][i],
+                                     "precip": h["precipitation"][i], "snow": h["snowfall"][i]})
+    except Exception:
+        pass
+    # what was measured since the last hour that's saved
+    tok = keys.get("tempest_token") if "Your Tempest" not in switched_off(cfg) else None
+    done = max((k for k, v in past.items() if "hi_m" in v and not (tok and v.get("air"))), default="")
+    start = max(done, clock.hour(now - dt.timedelta(days=PAST_FILL if tok else 6.5)))
+    since = (dt.datetime.fromisoformat(start).replace(tzinfo=UTC) - clock.off).timestamp()
+    try:
+        if tok:
+            device = ((load_json(CACHE / "src_tempest.json") or {}).get("data") or {}).get("extra", {}).get("device_id")
+            obs = []
+            while device and since < time.time():        # up to 4 days a call: longer ones come as half-hour averages
+                obs += get(f"https://swd.weatherflow.com/swd/rest/observations/device/{device}?time_start={int(since)}"
+                           f"&time_end={int(min(since + 4 * 86400 - 1, time.time()))}&token={urllib.parse.quote(tok)}").get("obs") or []
+                since += 4 * 86400
+            mph, inch = (lambda v: None if v is None else v * 2.23694), (lambda v: None if v is None else v / 25.4)
+            rows = [[o[0], c_to_f(o[7]), mph(o[2]), mph(o[3]), o[8], inch(o[12])] for o in obs if len(o) > 12]
+            for k, v in measured_hours(rows, clock, start, last).items():
+                past.get(k, {}).pop("air", None)
+                put(k, v)
+        else:
+            for sid, _ in near_airports(cfg):
+                val = lambda p, n, by: None if (p.get(n) or {}).get("value") is None else p[n]["value"] * by
+                rows = [[e, f, val(p, "windSpeed", 1 / 1.609), val(p, "windGust", 1 / 1.609), val(p, "relativeHumidity", 1), None]
+                        for e, f, p in airport_readings(sid, since)]
+                got = {k: v for k, v in measured_hours(rows, clock, start, last).items() if "temp" not in past.get(k, {})}
+                for k, v in got.items():
+                    put(k, {**v, "air": 1})
+                if rows:
+                    break
+    except Exception:
+        pass
+    oldest = clock.hour(now - dt.timedelta(days=PAST_KEEP))
+    save_if_changed(PAST, {k: v for k, v in past.items() if k >= oldest})
+
+
+def add_own_hours(clock):
+    """A station without a Tempest token: its hours come from WeatherDial's own log, ahead of the airport's."""
+    past = load_json(PAST)
+    if past is None:
+        return
+    rows = [[*r[:4], None, None] for r in load_json(DATA / "hist_log.json", [])]
+    if len(rows) < 2:
+        return
+    first = clock.hour(clock.from_epoch(rows[0][0] + 3600))
+    for k, v in measured_hours(rows, clock, first, clock.hour(clock.from_epoch(time.time() - 3600))).items():
+        old = past.get(k, {})
+        if old.get("air") or "temp" not in old:
+            past[k] = {**{a: b for a, b in old.items() if a not in ("temp", "feels", "wind", "gust", "rh", "rain", "hi", "hi_m", "lo", "lo_m", "air")},
+                       **{a: b for a, b in v.items() if b is not None}}
+    save_if_changed(PAST, past)
 
 
 def past_hourly_forecast(past_src, clock):
@@ -828,6 +966,38 @@ def past_hourly_forecast(past_src, clock):
 AIRPORT = VDIR / "airport.json"      # the airport used when there's no Tempest token: {at, sid, name}
 
 
+def near_airports(cfg):
+    """[(sid, name)]: the airport used so far, else the nearest three (nothing outside the US)."""
+    base, known = "https://api.weather.gov", load_json(AIRPORT, {})
+    if known.get("at") == [round(cfg["lat"], 2), round(cfg["lon"], 2)]:
+        return [(known["sid"], known["name"])]
+    try:
+        pt = get(f"{base}/points/{cfg['lat']},{cfg['lon']}")["properties"]
+    except urllib.error.HTTPError as e:
+        if e.code == 404:       # outside the US
+            return []
+        raise
+    near = [s["properties"] for s in get(pt["observationStations"]).get("features", [])]
+    return [(s["stationIdentifier"], s["name"]) for s in near        # airports have 4-letter codes
+            if len(s["stationIdentifier"]) == 4 and s["stationIdentifier"].isalpha()][:3]
+
+
+def airport_readings(sid, since):
+    """[[epoch, °F, everything else]] that an airport measured since then (the NWS keeps about a week)."""
+    start = dt.datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows, url = [], f"https://api.weather.gov/stations/{sid}/observations?start={start}&limit=500"
+    for _ in range(8):
+        page = get(url)
+        for f in page.get("features", []):
+            t = f["properties"].get("temperature") or {}
+            if t.get("value") is not None and t.get("qualityControl") != "X":       # X = failed its check
+                rows.append([dt.datetime.fromisoformat(f["properties"]["timestamp"]).timestamp(), c_to_f(t["value"]), f["properties"]])
+        url = (page.get("pagination") or {}).get("next")
+        if not url or len(page.get("features", [])) < 500:
+            break
+    return rows
+
+
 def airport_days(cfg, clock):
     """For people without a Tempest token: the highs and lows the nearest airport measured on the last
     days that aren't recorded yet, from the Weather Service (it keeps about a week). The PC doesn't
@@ -838,32 +1008,10 @@ def airport_days(cfg, clock):
     missing = [d for d in (day_shift(over, -i) for i in range(6)) if (have.get(d) or {}).get("lo") is None]
     if not missing:
         return 0
-    base, at = "https://api.weather.gov", [round(cfg["lat"], 2), round(cfg["lon"], 2)]
-    known = load_json(AIRPORT, {})
-    if known.get("at") == at:
-        airports = [(known["sid"], known["name"])]
-    else:
-        try:
-            pt = get(f"{base}/points/{cfg['lat']},{cfg['lon']}")["properties"]
-        except urllib.error.HTTPError as e:
-            if e.code == 404:       # outside the US
-                return 0
-            raise
-        near = [s["properties"] for s in get(pt["observationStations"]).get("features", [])]
-        airports = [(s["stationIdentifier"], s["name"]) for s in near        # airports have 4-letter codes
-                    if len(s["stationIdentifier"]) == 4 and s["stationIdentifier"].isalpha()][:3]
-    start = (dt.datetime.fromisoformat(min(missing)) - clock.off).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for sid, name in airports:
-        rows, url = [], f"{base}/stations/{sid}/observations?start={start}&limit=500"
-        for _ in range(8):
-            page = get(url)
-            for f in page.get("features", []):
-                t = f["properties"].get("temperature") or {}
-                if t.get("value") is not None and t.get("qualityControl") != "X":       # X = failed its check
-                    rows.append([dt.datetime.fromisoformat(f["properties"]["timestamp"]).timestamp(), c_to_f(t["value"])])
-            url = (page.get("pagination") or {}).get("next")
-            if not url or len(page.get("features", [])) < 500:
-                break
+    at = [round(cfg["lat"], 2), round(cfg["lon"], 2)]
+    since = (dt.datetime.fromisoformat(min(missing)).replace(tzinfo=UTC) - clock.off).timestamp()
+    for sid, name in near_airports(cfg):
+        rows = [r[:2] for r in airport_readings(sid, since)]
         nights, days = measured_nights(rows, clock, 14), {}
         for e, f in rows:
             t = clock.from_epoch(e)
@@ -1807,6 +1955,9 @@ def fetch(force=False):
             return name, None, {"state": "off", "keyed": True}
         # "Refresh now" still waits 2 minutes between downloads, to protect free-key limits
         wait = min(every * 60, 120) if force else every * 60
+        if fn is src_past_forecast and old and (not PAST.exists() or (
+                not old["data"].get("ready") and time.time() - old["fetched"] > 300)):
+            wait = 0                         # nothing to look back on yet: don't wait for the next hour
         if old and time.time() - old["fetched"] < wait:
             return name, old["data"], {"state": "ok", "fetched": old["fetched"], "keyed": bool(keyname)}
         # After a failure, wait before trying again so a refused key or a dead service
@@ -1961,6 +2112,9 @@ def fetch(force=False):
             if d < today and v >= 0.01:
                 rained[d] = max(v, rained.get(d, 0))
         record_precip((results.get("Rain and snow record") or {}).get("precip") or {}, rained)
+
+    if wd.get("now") and not (keys.get("tempest_token") and "Your Tempest" not in off):
+        add_own_hours(clock)
 
     # Optional AccuWeather extras: shown only when available (and MinuteCast only while fresh).
     mc = (results.get("AccuWeather MinuteCast") or {}).get("minutecast")

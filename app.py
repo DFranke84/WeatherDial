@@ -124,6 +124,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(body)
+        elif path == "/data/past_hours.json":        # going back on the Hourly chart
+            body = weather.when_free(weather.PAST.read_bytes) if weather.PAST.exists() else b"{}"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
         elif path.endswith((".html", ".js", ".css", ".png", ".ico")) and "/data/" not in path:
             super().do_GET()
         else:   # never serve keys.json, config.json or the cache

@@ -50,6 +50,15 @@ forecasters' discussion). Elsewhere everything else still works.
   moment. Under the chart, a list describes each hour in words (sky, feels-like, chance of
   rain or snow, wind and humidity, plus UV and air quality when they matter); it fills the
   rest of the panel and scrolls. The chart grows with the panel too.
+  **‹** goes back in time, 48 hours or 7 days per click: the temperature your station measured (solid,
+  with the high and low marked)
+  against what was forecast a day ahead (dotted, with the range of the sources shaded; for the first weeks
+  that's the five global models), the sky, the rain or snow that fell and the wind, with
+  the low, high, totals and average forecast miss above the chart, and the list newest hour first.
+  **›** goes forward and **now** returns to the forecast. It starts with about the last 4 weeks from the
+  Tempest cloud (without a token: about a week from the nearest airport) and keeps up to 400 days.
+  Your station doesn't see the sky and misses most snow, so past sky icons and snow amounts are the
+  Open-Meteo model's estimates.
 - **16-Day:** the average of the best-rated sources for each day (see below), with a coloured dot for how well they
   agree, and the chance of rain or snow. Hover a day's bar for what the bar, its colours and the end ticks mean.
   With a Visual Crossing key: a blue **ICE** tag on days where freezing rain or ice is
@@ -124,6 +133,10 @@ forecasters' discussion). Elsewhere everything else still works.
 |---|---|---|
 | ![Health](docs/screenshots/health.png) | ![Forecaster](docs/screenshots/forecaster.png) | ![Sources](docs/screenshots/sources.png) |
 
+| Hourly, looking back 48 hours | Hourly, looking back 7 days |
+|---|---|
+| ![Looking back 48 hours](docs/screenshots/hourly-past.png) | ![Looking back 7 days](docs/screenshots/hourly-past-week.png) |
+
 | Compare: rain and snow | Hover Sun · moon |
 |---|---|
 | ![Rain and snow](docs/screenshots/compare-rain.png) | ![Sun and moon](docs/screenshots/sun-moon.png) |
@@ -145,7 +158,7 @@ forecasters' discussion). Elsewhere everything else still works.
 | ![Tubes](docs/screenshots/gauges-tubes.png) | ![Graphs](docs/screenshots/gauges-graphs.png) | ![Month](docs/screenshots/month.png) |
 
 The optional parts (MinuteCast, Health, lightning and so on) appear only when their key
-allows them. Without any keys the panel looks like the last picture and still works fully.
+allows them. Without any keys the panel looks like the "Without a weather station" picture above and still works fully.
 
 ### Hidden extras
 
@@ -287,7 +300,7 @@ forecast in the average.
 |---|---|---|---|
 | National Weather Service (api.weather.gov) | none | Official 7-day and hourly forecast, alerts, nearest station's readings, forecast discussion | `refresh_minutes` |
 | Open-Meteo | none | NOAA GFS, ECMWF, DWD ICON, Canada GEM and UK Met Office models (up to 16 days), air quality, UV, sun times; normals for each date (1991–2020) and the seasonal outlook for the Month calendar | `refresh_minutes`; models hourly, air quality every 30 min, seasonal outlook every 6 h, normals once |
-| Open-Meteo's archives | none | **Accuracy history** (past forecasts of the five models, for the accuracy scores; without a Tempest token also the nearest airport's readings, from the National Weather Service) and **Past forecasts** (the dotted "forecast a day ahead" line on the Gauges graphs, until WeatherDial has saved its own) | every 6 h and every hour |
+| Open-Meteo's archives | none | **Accuracy history** (past forecasts of the five models, for the accuracy scores; without a Tempest token also the nearest airport's readings, from the National Weather Service) and **Past forecasts** (looking back on the Hourly chart, and the dotted "forecast a day ahead" line there and on the Gauges graphs until WeatherDial has saved its own) | every 6 h and every hour |
 | ACIS, the NOAA-supported climate data service (rcc-acis.org) | none | **Rain and snow record**: the nearest airport's official daily rain and snow, for scoring the chances of rain and snow. It's asked for airports in a wide box around you, not for your exact location | every 3 h |
 | RainViewer + Esri map | none | Radar | when you open the Radar tab |
 | Your Tempest hub (home network) | none | Your station live: temperature, humidity, wind, pressure, rain, UV, lightning | every 15 s (the hub sends every 3 s to 1 min) |
