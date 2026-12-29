@@ -423,7 +423,8 @@ Underground. Weather Display can do that upload for you.
   method below is run on the forecasts saved for that day, with the sources rated only on days
   that were already over when those forecasts were made. A source is listed once it has 7 days
   and at least 70% of the replayed days. For WeatherDial's rank each source is compared with it on
-  the days both have.
+  the days both have. The scoreboard skips the first days, when WeatherDial had too little history to
+  rate the sources, while the list below it uses every scored day; a note appears when the two differ.
 - The history is kept in `data/verify/` (about a year).
 
 **Chances of rain and snow** are scored too (*Rain & snow* at the top of Compare and Sources):

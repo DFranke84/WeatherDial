@@ -1010,7 +1010,8 @@ function accuracy(lead = accLead, rows = (D.verify || []).slice(0, accDays)) {
   const out = {};
   for (const [s, p] of Object.entries(per)) {
     const all = [...p.hi, ...p.lo];
-    out[s] = { n: p.days.size, mae: mean(all.map(Math.abs)), bias: mean(all),
+    // mae is rounded so the same misses added in another order (the scoreboard) show the same score
+    out[s] = { n: p.days.size, mae: +mean(all.map(Math.abs)).toFixed(6), bias: mean(all),
                mhi: p.hi.length ? mean(p.hi.map(Math.abs)) : null, mlo: p.lo.length ? mean(p.lo.map(Math.abs)) : null };
   }
   const ranked = Object.entries(out).filter(([, a]) => a.n >= 3).sort((a, b) => a[1].mae - b[1].mae);
@@ -1344,7 +1345,7 @@ function scoreboard() {
     });
     const nDays = a => new Set(a.map(x => x[0])).size, days = nDays(own);
     const list = Object.entries(per).map(([s, a]) => { const on = new Set(a.map(x => x[0]));
-        return { s, n: on.size, mae: mean(a.map(x => x[1])), wd: mean(own.filter(x => on.has(x[0])).map(x => x[1])) }; })
+        return { s, n: on.size, mae: +mean(a.map(x => x[1])).toFixed(6), wd: mean(own.filter(x => on.has(x[0])).map(x => x[1])) }; })
       .filter(x => x.n >= BOARD_MIN && x.n >= days * BOARD_SHARE).sort((a, b) => a.mae - b.mae);
     const of = k => own.filter(x => x[2] === k).map(x => x[1]);
     if (list.length) ranges.push({ L, days, list, own: { n: days, mae: mean(own.map(x => x[1])), bias: mean(own.map(x => x[3])), mhi: mean(of("hi")), mlo: mean(of("lo")) } });
@@ -1364,7 +1365,19 @@ const BOARD_EXPLAIN = "How far off the high and low were on average, compared wi
   "with the sources rated only on what was known at the time.\n" +
   "On each row WeatherDial and the best source are scored on the same days. Green = the lower miss (both when within 0.1°).\n" +
   "Small gaps over a few weeks are partly luck: the best source can change.";
-function boardHtml() {
+// Shown only when the scoreboard and the list below it don't cover the same days for the range picked.
+function boardNote(B, A) {
+  const r = B.ranges.find(x => x.L === accLead);
+  if (!r) return "";
+  const inList = Object.entries(A.by).filter(([, a]) => a.rank), n = s => r.list.find(x => x.s === s)?.n;
+  const most = Math.max(...inList.map(([, a]) => a.n)), out = inList.filter(([s]) => n(s) == null);
+  const say = [];
+  if (inList.some(([s, a]) => n(s) != null && n(s) !== a.n))
+    say.push(`scored on the ${r.days} days WeatherDial could be scored too. The list below uses up to ${most}, so its scores can differ a little.`);
+  if (out.length) say.push(`${say.length ? "Left" : "left"} out here, too few days to compare: ${out.length > 3 ? `${out.length} sources` : out.map(([s, a]) => `${esc(s)} (${a.n})`).join(", ")}.`);
+  return say.length ? `<p class="boardnote" style="color:var(--dim);font-size:11px;margin:4px 0 8px"><b>${accLead} day${accLead === 1 ? "" : "s"} ahead:</b> ${say.join(" ")}</p>` : "";
+}
+function boardHtml(A) {
   const B = scoreboard();
   let h = `<h4 title="${esc(who(BOARD_EXPLAIN))}">Most accurate source ⓘ</h4>`;
   if (!B.ranges.length) return h + `<p style="color:var(--dim);font-size:12px;margin:2px 0 8px">Not enough history yet: it fills in after about two weeks of scored days.</p>`;
@@ -1381,7 +1394,7 @@ function boardHtml() {
     h += `<tr title="${esc(tip)}"><td>${name}</td><td style="${a.mae < a.wd || near(a.mae, a.wd) ? win : ""}">${esc(a.s)} ±${d1(a.mae)}°</td>
       <td style="color:var(--dim)">${b ? `${esc(b.s)} ±${d1(b.mae)}°` : "–"}</td><td style="${a.wd < a.mae || near(a.mae, a.wd) ? win : ""}">±${d1(a.wd)}°</td><td style="color:var(--dim)">${a.n}</td></tr>`;
   }
-  return h + `</table>`;
+  return h + `</table>` + boardNote(B, A);
 }
 
 // WeatherDial's own row on Compare: its score, and its place among the sources. Each source is compared
@@ -1432,7 +1445,7 @@ function renderCompare() {
   let h = accSelector(A);
   if (accWhat === "rain") h += rainCompare(days, srcs);
   else {
-  h += `${boardHtml()}<h4>Highs / lows by source</h4><table class="cmp"><tr><th></th><th title="${esc(who(ACC_EXPLAIN))}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
+  h += `${boardHtml(A)}<h4>Highs / lows by source</h4><table class="cmp"><tr><th></th><th title="${esc(who(ACC_EXPLAIN))}">Accuracy ⓘ</th>${days.map((d, i) => `<th>${i ? dayName(d.date) : "Today"}</th>`).join("")}</tr>`;
   const avgTip = d => W
     ? `Average of ${usedTxt(d.used.hi, d.avail.hi)}, ranked by their accuracy ${d.lead} day${d.lead === 1 ? "" : "s"} ahead, the more accurate ones counting more: high ${f0(d.hi)}°, low ${f0(d.lo)}°.\nPlain average of every source would be ${f0(d.hi_simple)}° / ${f0(d.lo_simple)}°.`
     : `Average of ${d.hi_n} sources, all counting the same: high ${f0(d.hi)}°, low ${f0(d.lo)}°`;
