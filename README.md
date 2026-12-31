@@ -372,6 +372,10 @@ Underground. Weather Display can do that upload for you.
 - **Compare colours:** each cell is high/overnight low. A **red** number is 4° or more **warmer** than
   that day's average; a **blue** one is 4° or more **colder**. White is within 4°. In the
   *Rain & snow* view, blue is a chance 25 points or more above the average, red 25 or more below.
+- **Yest.** (Compare): what each source said yesterday for **today** (its last forecast of the day). Compare it
+  with the *Today* column to see what has changed since; hovering a cell spells it out. The colours are the same
+  as in the other cells. In the *Rain & snow* view it's the chance each source gave. A narrow panel leaves out
+  the 8th day of the temperature table to make room.
 - **Purple source name** (Compare): the source whose forecast for yesterday, made the day
   before, came closest to the high and low your station measured (ties share it). Hover any
   source's name to see what it said and how far off it was. This is one day only; the

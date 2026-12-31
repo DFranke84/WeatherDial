@@ -1168,6 +1168,11 @@ def verify_table(today, keep=365, off=()):
     return rows
 
 
+def said_yesterday(today, off=()):
+    """What each source forecast for today, as last saved yesterday: {source: {hi, lo, pop}}."""
+    return {src: v["1"] for src, v in (load_json(FORECASTS, {}).get(today) or {}).items() if "1" in v and src not in off}
+
+
 WD_WEATHER = {"RA": "Rain", "-RA": "Light rain", "+RA": "Heavy rain", "SN": "Snow", "-SN": "Light snow",
               "+SN": "Heavy snow", "DZ": "Drizzle", "FG": "Fog", "TS": "Thunderstorm", "SH": "Showers"}
 
@@ -2157,6 +2162,7 @@ def fetch(force=False):
         "minutecast": minutecast,
         "indices": indices,
         "verify": verify_table(today, off=off),
+        "said_yesterday": said_yesterday(today, off=off),
         # whose measurements the forecasts are scored against: None = your own station
         "truth": None if wd.get("now") or (keys.get("tempest_token") and "Your Tempest" not in off) else (load_json(AIRPORT, {}).get("name") or "the nearest airport"),
         "gauges": gauges,
